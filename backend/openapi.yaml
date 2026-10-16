@@ -1,0 +1,424 @@
+openapi: 3.0.3
+
+info:
+  title: The Menu API
+  description: API documentation for The Menu application.
+  version: 1.0.0
+
+servers:
+  - url: http://localhost:4000
+    description: Local development server
+
+tags:
+  - name: Users
+    description: User registration and account operations
+  - name: Menu Items
+    description: Create, retrieve, update, and delete menu items
+
+paths:
+  /api/v1/users/create:
+    post:
+      tags:
+        - Users
+      summary: Create a user
+      operationId: createUser
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateUserRequest"
+            example:
+              username: alex
+              email: alex@example.com
+              password: example123
+      responses:
+        "201":
+          description: User created successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: User is created.
+                  user:
+                    $ref: "#/components/schemas/PublicUser"
+        "400":
+          description: One or more required fields are missing
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+              example:
+                message: All fields are required.
+        "409":
+          description: A user with this email already exists
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+              example:
+                message: The user already exists.
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /api/v1/users/login:
+    post:
+      tags:
+        - Users
+      summary: Log in a user
+      operationId: loginUser
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+            example:
+              email: alex@example.com
+              password: example123
+      responses:
+        "200":
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: Login is successfull
+                  user:
+                    $ref: "#/components/schemas/PublicUser"
+        "400":
+          description: User not found or credentials are invalid
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+              examples:
+                userNotFound:
+                  summary: User does not exist
+                  value:
+                    message: User not found
+                invalidCredentials:
+                  summary: Password does not match
+                  value:
+                    message: Invalid credentials.
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /api/v1/users/logout:
+    post:
+      tags:
+        - Users
+      summary: Log out a user
+      operationId: logoutUser
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LogoutRequest"
+            example:
+              email: alex@example.com
+      responses:
+        "200":
+          description: Logout successful
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+              example:
+                message: Logout is successfull.
+        "404":
+          description: User not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+              example:
+                message: User not found.
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /api/v1/menuItems/create:
+    post:
+      tags:
+        - Menu Items
+      summary: Create a menu item
+      operationId: createMenuItem
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MenuItemRequest"
+            example:
+              name: Margherita Pizza
+              description: Tomato, mozzarella, and basil
+              type: pizza
+              price: 12.99
+      responses:
+        "201":
+          description: Menu item created successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: Menu item is created.
+                  menuItem:
+                    $ref: "#/components/schemas/MenuItem"
+        "400":
+          description: One or more required fields are missing
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+              example:
+                message: All fields are required.
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /api/v1/menuItems/update/{id}:
+    patch:
+      tags:
+        - Menu Items
+      summary: Update a menu item
+      operationId: updateMenuItem
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: MongoDB ID of the menu item
+          schema:
+            type: string
+          example: 65a123456789abcdef123456
+      requestBody:
+        required: true
+        description: Fields to update. Send at least one field.
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateMenuItemRequest"
+            example:
+              price: 14.99
+      responses:
+        "200":
+          description: Menu item updated successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: Menu item Updated Successfully
+                  menuItem:
+                    $ref: "#/components/schemas/MenuItem"
+        "400":
+          description: No update data was provided
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+              example:
+                message: No data provided for update
+        "404":
+          description: Menu item not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+              example:
+                message: Post not found
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /api/v1/menuItems/delete/{id}:
+    delete:
+      tags:
+        - Menu Items
+      summary: Delete a menu item
+      operationId: deleteMenuItem
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: MongoDB ID of the menu item
+          schema:
+            type: string
+          example: 65a123456789abcdef123456
+      responses:
+        "200":
+          description: Menu item deleted successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+              example:
+                message: Menu item successfully deleted.
+        "404":
+          description: Menu item not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+              example:
+                message: Menu item is not found.
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /api/v1/menuItems/getMenuItems:
+    get:
+      tags:
+        - Menu Items
+      summary: Get all menu items
+      operationId: getMenuItems
+      responses:
+        "200":
+          description: List of menu items
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/MenuItem"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+components:
+  schemas:
+    CreateUserRequest:
+      type: object
+      required:
+        - username
+        - email
+        - password
+      properties:
+        username:
+          type: string
+          example: alex
+        email:
+          type: string
+          format: email
+          example: alex@example.com
+        password:
+          type: string
+          format: password
+          example: example123
+
+    LoginRequest:
+      type: object
+      required:
+        - email
+        - password
+      properties:
+        email:
+          type: string
+          format: email
+          example: alex@example.com
+        password:
+          type: string
+          format: password
+          example: example123
+
+    LogoutRequest:
+      type: object
+      required:
+        - email
+      properties:
+        email:
+          type: string
+          format: email
+          example: alex@example.com
+
+    PublicUser:
+      type: object
+      properties:
+        id:
+          type: string
+          example: 65a123456789abcdef123456
+        email:
+          type: string
+          format: email
+          example: alex@example.com
+        username:
+          type: string
+          example: alex
+
+    MenuItemRequest:
+      type: object
+      required:
+        - name
+        - description
+        - type
+        - price
+      properties:
+        name:
+          type: string
+          example: Margherita Pizza
+        description:
+          type: string
+          example: Tomato, mozzarella, and basil
+        type:
+          type: string
+          example: pizza
+        price:
+          type: number
+          example: 12.99
+
+    UpdateMenuItemRequest:
+      type: object
+      minProperties: 1
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        type:
+          type: string
+        price:
+          type: number
+      additionalProperties: true
+
+    MenuItem:
+      type: object
+      description: Menu item document returned by the database
+      properties:
+        _id:
+          type: string
+          example: 65a123456789abcdef123456
+        name:
+          type: string
+          example: Margherita Pizza
+        description:
+          type: string
+          example: Tomato, mozzarella, and basil
+        type:
+          type: string
+          example: pizza
+        price:
+          type: number
+          example: 12.99
+
+    MessageResponse:
+      type: object
+      properties:
+        message:
+          type: string
+
+  responses:
+    InternalServerError:
+      description: Internal server error
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/MessageResponse"
+          example:
+            message: Internal server error
