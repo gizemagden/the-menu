@@ -20,14 +20,12 @@ const menuItemSchema = new Schema(
     type: {
       type: String,
       required: true,
-      unique: true,
       lowercase: true,
       trim: true,
     },
     price: {
       type: String,
       required: true,
-      unique: true,
       lowercase: true,
       trim: true,
     },
