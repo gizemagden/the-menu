@@ -19,11 +19,11 @@ export const WithMessage: Story = {
 
 export const Empty: Story = { args: { message: null } };
 
-// Tailwind: rounded-lg border-rose-200 bg-rose-50 text-rose-800 — fails if global CSS did not load.
+// Uses the bg-danger-soft token (#FCE8E6 in light mode) — fails if global CSS did not load.
 export const CssCheck: Story = {
   args: { message: 'Something went wrong' },
   play: async ({ canvas }) => {
     const alert = canvas.getByRole('alert');
-    await expect(getComputedStyle(alert).color).toBe('oklch(0.455 0.188 13.697)');
+    await expect(getComputedStyle(alert).backgroundColor).toBe('rgb(252, 232, 230)');
   },
 };
