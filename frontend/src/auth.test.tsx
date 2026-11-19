@@ -1,7 +1,7 @@
 import { StrictMode } from "react";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthProvider, useAuth } from "./auth";
 import * as api from "./api";
 import type { User } from "./types";
@@ -74,6 +74,10 @@ function memoryStorage(): Storage {
     setItem: (key, value) => void data.set(key, String(value)),
   };
 }
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -178,5 +182,88 @@ describe("AuthProvider", () => {
     expect(state()).toBe("anon");
     unmount();
     expect(unsubscribe).toHaveBeenCalled();
+  });
+
+  describe("explicit auth changes during a pending restore", () => {
+    type Refreshed = { accessToken: string; user: User };
+    const other = { id: "u2", name: "Bob", email: "bob@example.com" } as unknown as User;
+
+    function pendingRefreshes() {
+      const calls: {
+        resolve: (value: Refreshed) => void;
+        reject: (error: Error) => void;
+      }[] = [];
+      refresh.mockImplementation(
+        () =>
+          new Promise<Refreshed>((resolve, reject) => {
+            calls.push({ resolve, reject });
+          }),
+      );
+      return calls;
+    }
+
+    async function settleRejected(calls: ReturnType<typeof pendingRefreshes>) {
+      await waitFor(() => expect(calls).toHaveLength(1));
+      calls[0].reject(new Error("first"));
+      await waitFor(() => expect(calls).toHaveLength(2));
+      calls[1].reject(new Error("second"));
+    }
+
+    it("keeps a login made while restore is pending when restore later fails twice", async () => {
+      const calls = pendingRefreshes();
+      login.mockResolvedValue({ message: "ok", user, accessToken: "login-tok" });
+      renderProvider();
+      await userEvent.click(screen.getByText("login"));
+      await waitFor(() => expect(state()).toBe("user:ada@example.com"));
+      await act(() => settleRejected(calls));
+      await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(state()).toBe("user:ada@example.com");
+      expect(setAccessToken.mock.calls).toEqual([["login-tok"]]);
+    });
+
+    it("keeps the login user and token when restore later resolves with another user", async () => {
+      const calls = pendingRefreshes();
+      login.mockResolvedValue({ message: "ok", user, accessToken: "login-tok" });
+      renderProvider();
+      await userEvent.click(screen.getByText("login"));
+      await waitFor(() => expect(state()).toBe("user:ada@example.com"));
+      await waitFor(() => expect(calls).toHaveLength(1));
+      await act(async () => {
+        calls[0].resolve({ accessToken: "restore-tok", user: other });
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      expect(state()).toBe("user:ada@example.com");
+      expect(setAccessToken.mock.calls).toEqual([["login-tok"]]);
+    });
+
+    it("stays signed out when logout happens before restore resolves", async () => {
+      const calls = pendingRefreshes();
+      renderProvider();
+      await userEvent.click(screen.getByText("logout"));
+      await waitFor(() => expect(state()).toBe("anon"));
+      await waitFor(() => expect(calls).toHaveLength(1));
+      await act(async () => {
+        calls[0].resolve({ accessToken: "restore-tok", user });
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      expect(state()).toBe("anon");
+      expect(setAccessToken).not.toHaveBeenCalledWith("restore-tok");
+    });
+
+    it("stays signed out when the session expires before restore resolves", async () => {
+      const calls = pendingRefreshes();
+      renderProvider();
+      expect(state()).toBe("loading");
+      act(() => expire());
+      expect(state()).toBe("anon");
+      await waitFor(() => expect(calls).toHaveLength(1));
+      await act(async () => {
+        calls[0].resolve({ accessToken: "restore-tok", user });
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      expect(state()).toBe("anon");
+      expect(setAccessToken).not.toHaveBeenCalledWith("restore-tok");
+    });
   });
 });

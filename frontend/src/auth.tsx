@@ -3,6 +3,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -17,6 +18,8 @@ import type { User } from "./types";
 
 const RESTORE_RETRY_MS = 300;
 
+type Restored = { accessToken: string; user: User } | null;
+
 type AuthContextValue = {
   user: User | null;
   loading: boolean;
@@ -29,19 +32,17 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 // Shared so StrictMode's double-mounted effect (or two providers) never fires
 // two concurrent /auth/refresh calls with the same cookie.
-let restoreInFlight: Promise<User | null> | null = null;
+let restoreInFlight: Promise<Restored> | null = null;
 
-async function attemptRefresh(): Promise<User | null> {
+async function attemptRefresh(): Promise<Restored> {
   try {
-    const result = await authApi.refresh();
-    setAccessToken(result.accessToken);
-    return result.user;
+    return await authApi.refresh();
   } catch {
     return null;
   }
 }
 
-function restoreSession(): Promise<User | null> {
+function restoreSession(): Promise<Restored> {
   if (!restoreInFlight) {
     restoreInFlight = (async () => {
       const first = await attemptRefresh();
@@ -59,12 +60,25 @@ function restoreSession(): Promise<User | null> {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  // Set once login/signup/logout/session-expiry happens; a late restore result
+  // must then not override it. Per provider instance on purpose.
+  const mutated = useRef(false);
+
+  function applyExplicit(next: User | null, token: string | null) {
+    mutated.current = true;
+    setAccessToken(token);
+    setUser(next);
+    setLoading(false);
+  }
 
   useEffect(() => {
     let active = true;
     void restoreSession().then((restored) => {
       if (!active) return;
-      setUser(restored);
+      if (!mutated.current && restored) {
+        setAccessToken(restored.accessToken);
+        setUser(restored.user);
+      }
       setLoading(false);
     });
     return () => {
@@ -75,7 +89,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(
     () =>
       onSessionExpired(() => {
+        mutated.current = true;
         setUser(null);
+        setLoading(false);
       }),
     [],
   );
@@ -90,13 +106,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           email: input.email,
           password: input.password,
         });
-        setAccessToken(result.accessToken);
-        setUser(result.user);
+        applyExplicit(result.user, result.accessToken);
       },
       async login(input) {
         const result = await authApi.login(input);
-        setAccessToken(result.accessToken);
-        setUser(result.user);
+        applyExplicit(result.user, result.accessToken);
       },
       async logout() {
         try {
@@ -104,8 +118,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         } catch {
           // Clear the local session even if the API call fails.
         }
-        setAccessToken(null);
-        setUser(null);
+        applyExplicit(null, null);
       },
     }),
     [user, loading],
