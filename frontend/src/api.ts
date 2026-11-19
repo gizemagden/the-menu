@@ -23,14 +23,38 @@ function messageFrom(body: unknown, fallback: string) {
   return fallback;
 }
 
-export async function callApi(
+let accessToken: string | null = null;
+const sessionExpiredHandlers = new Set<() => void>();
+let refreshInFlight: Promise<boolean> | null = null;
+
+export function setAccessToken(token: string | null) {
+  accessToken = token;
+}
+
+export function onSessionExpired(handler: () => void) {
+  // Wrap so the same function subscribed twice gets independent unsubscribes.
+  const entry = () => handler();
+  sessionExpiredHandlers.add(entry);
+  return () => {
+    sessionExpiredHandlers.delete(entry);
+  };
+}
+
+function isAuthPath(path: string) {
+  return path.startsWith("/auth/");
+}
+
+async function send(
   path: string,
-  options: RequestInit = {},
+  options: RequestInit,
+  token: string | null,
 ): Promise<ApiResult> {
   const response = await fetch(`/api/v1${path}`, {
     ...options,
+    ...(isAuthPath(path) ? { credentials: "include" as const } : {}),
     headers: {
       "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(options.headers ?? {}),
     },
     signal: options.signal ?? AbortSignal.timeout(8000),
@@ -50,6 +74,46 @@ export async function callApi(
     status: response.status,
     body,
   };
+}
+
+// Resolves true when a new access token was stored, false when the server
+// rejected the session. Network/timeout errors reject and leave state alone.
+function refreshSession(): Promise<boolean> {
+  refreshInFlight ??= (async () => {
+    try {
+      const result = await send("/auth/refresh", { method: "POST" }, null);
+      const token =
+        result.body && typeof result.body === "object"
+          ? (result.body as { accessToken?: unknown }).accessToken
+          : undefined;
+      if (result.ok && typeof token === "string") {
+        accessToken = token;
+        return true;
+      }
+      accessToken = null;
+      sessionExpiredHandlers.forEach((handler) => handler());
+      return false;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+  return refreshInFlight;
+}
+
+export async function callApi(
+  path: string,
+  options: RequestInit = {},
+): Promise<ApiResult> {
+  const sentToken = accessToken;
+  const result = await send(path, options, sentToken);
+
+  if (result.status !== 401 || isAuthPath(path)) return result;
+
+  // Another request may already have refreshed while this one was in flight.
+  const alreadyRefreshed = accessToken !== null && accessToken !== sentToken;
+  if (!alreadyRefreshed && !(await refreshSession())) return result;
+
+  return send(path, options, accessToken);
 }
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
@@ -97,16 +161,24 @@ export const authApi = {
     });
   },
   login(input: Credentials) {
-    return request<{ message: string; user: User }>("/users/login", {
+    return request<{ message: string; user: User; accessToken: string }>(
+      "/auth/login",
+      {
+        method: "POST",
+        body: JSON.stringify(input),
+      },
+    );
+  },
+  refresh() {
+    return request<{ accessToken: string; user: User }>("/auth/refresh", {
       method: "POST",
-      body: JSON.stringify(input),
     });
   },
-  logout(email: string) {
-    return request<{ message: string }>("/users/logout", {
-      method: "POST",
-      body: JSON.stringify({ email }),
-    });
+  logout() {
+    return request<{ message: string }>("/auth/logout", { method: "POST" });
+  },
+  me() {
+    return request<{ user: User }>("/users/me");
   },
 };
 

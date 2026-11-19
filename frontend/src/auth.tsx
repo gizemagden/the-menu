@@ -51,7 +51,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       async logout() {
         if (user) {
           try {
-            await authApi.logout(user.email);
+            await authApi.logout();
           } catch {
             // Clear the local session even if the API call fails.
           }
