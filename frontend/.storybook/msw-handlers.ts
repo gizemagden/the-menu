@@ -33,7 +33,7 @@ export const sampleUser = { id: 'u1', email: 'chef@example.com', username: 'chef
  *   beforeEach({ msw }) { msw.use(signedOutRefreshHandler); }
  */
 export const signedOutRefreshHandler = http.post('/api/v1/auth/refresh', () =>
-  HttpResponse.json({ message: 'unauthorized' }, { status: 401 }),
+  HttpResponse.json({ message: 'Invalid or expired session.' }, { status: 401 }),
 );
 
 export const mswHandlers = [

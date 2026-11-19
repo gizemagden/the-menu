@@ -19,7 +19,8 @@ Run each command from inside `backend/` or `frontend/`. The repo root has no `pa
 - **Lint (frontend):** `npm run lint` (oxlint)
 - **Test (frontend):** `npm test` (Vitest + React Testing Library, jsdom). Use `npm run test:watch` for watch mode.
 - **Storybook (frontend):** `npm run storybook` (http://localhost:6006), `npm run build-storybook` to build. Run story tests with `npx vitest --project storybook run`.
-- **Test (backend):** No tests yet.
+- **Test (backend):** `npm test` from `backend/` (`node --test` with supertest and an in-memory MongoDB via mongodb-memory-server; it downloads a mongod binary on first run).
+- **Backend env vars:** `backend/.env.example` lists `PORT`, `MONGODB_URI`, `JWT_ACCESS_SECRET` (at least 32 bytes), `JWT_ISSUER`, `JWT_AUDIENCE` and `ALLOWED_ORIGINS` (placeholders only; never commit or read `.env`).
 
 ## 3. Strict Guardrails & Constraints
 
@@ -40,6 +41,7 @@ Run each command from inside `backend/` or `frontend/`. The repo root has no `pa
   - Controllers return JSON with a `message` field on errors and use matching HTTP status codes (400, 404, 409, 500).
 - **Frontend:**
   - Call the backend only through `frontend/src/api.ts`. Never call `fetch` directly in components.
+  - The access token lives in memory only, inside `frontend/src/api.ts`; the session is restored via `/auth/refresh` (no user in `localStorage`).
   - Shared types live in `frontend/src/types.ts`.
   - Style with Tailwind utility classes. Do not add new CSS files.
   - Put tests next to the file they cover as `*.test.ts` / `*.test.tsx`.

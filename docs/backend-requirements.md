@@ -11,8 +11,13 @@ Per `AGENTS.md` §4, each endpoint below must update `backend/openapi.yaml` and
 
 ## What the backend has today
 
-- `users`: create, login, logout.
-- `menuItems`: list, create, update (PATCH), delete.
+- `users`: create (passwords hashed with bcrypt), `GET /users/me`.
+- `auth`: login, refresh, logout under `/api/v1/auth`. A short-lived access JWT
+  plus a rotating refresh token in an httpOnly cookie. Login and refresh are rate
+  limited. (`/users/login` and `/users/logout` were removed.)
+- `menuItems`: list, create, update (PATCH), delete. All routes require a
+  session and every item is scoped to its owner. A compound unique index on
+  `(owner, name, type)` rejects duplicates.
 
 ## Where the frontend is waiting
 
@@ -32,7 +37,7 @@ key `the-menu:profile`) and is lost on another device or browser.
 | Bulk delete | one request per item | 4. Bulk delete |
 | Undo after delete | client-side 6 second timer | 5. Soft delete |
 | 409 on item save | editor shows a warning | 7. Item conflicts |
-| Session on page load | user object in `localStorage` | 6. Account |
+| Session on page load | done: restored via `POST /auth/refresh` | 6. Account (done) |
 
 ## 1. Business profile (high priority)
 
@@ -142,25 +147,29 @@ on Undo.
 
 ## 6. Account and sessions (high priority)
 
-The frontend stores the logged-in user in `localStorage` and the API appears to
-have no token or cookie, so any caller can use the item endpoints.
+Sessions, owner scoping and `GET /users/me` are DONE. The items below marked
+OPEN are still to build.
 
-- **Real sessions.** Issue an httpOnly, SameSite cookie (or a JWT) at login. Protect
-  the `menuItems` and `business` routes. Scope every item to its owner
-  (`owner` field on `menuItem.model.js`), otherwise users see each other's items.
-- `GET /api/v1/users/me`: returns the current user or 401. The frontend should
-  call it on load instead of trusting `localStorage`.
-- `PATCH /api/v1/users/me`: change `username` or `email` (409 if the email is taken).
-- `POST /api/v1/users/change-password`: `{ currentPassword, newPassword }`.
-- **Forgot password** (the design has this screen; the frontend has no page yet):
+- **DONE: real sessions.** Login issues a short-lived access JWT and a rotating
+  refresh token in an httpOnly cookie. Login, refresh and logout live under
+  `/api/v1/auth`; `/users/login` and `/users/logout` were removed. The
+  `menuItems` routes are protected (protect `business` routes the same way when
+  they are added).
+- **DONE: owner scoping.** Every item has an `owner` field
+  (`menuItem.model.js`), so users no longer see each other's items.
+- **DONE: `GET /api/v1/users/me`.** Returns the current user or 401. The frontend
+  restores the session on load via `POST /auth/refresh` and keeps the access
+  token in memory only.
+- **DONE:** passwords are hashed with bcrypt, and login and refresh are rate limited.
+- **OPEN:** `PATCH /api/v1/users/me`: change `username` or `email` (409 if the email is taken).
+- **OPEN:** `POST /api/v1/users/change-password`: `{ currentPassword, newPassword }`.
+- **OPEN: forgot password** (the design has this screen; the frontend has no page yet):
   - `POST /api/v1/users/forgot-password` with `{ email }`. Always answer 200 so
     it does not reveal which emails exist. Send a one-time link by email.
   - `POST /api/v1/users/reset-password` with `{ token, password }`. Tokens expire
     (for example after 1 hour) and work once.
   - Needs an email provider and a `FRONTEND_URL` config entry (add to
     `backend/.env.example` with a placeholder only).
-- Hash passwords with bcrypt or argon2 if that is not already done, and rate limit
-  login.
 
 ## 7. Item conflicts (low priority)
 
@@ -174,9 +183,9 @@ deliberate:
   The simplest way is an `If-Unmodified-Since` header or an `updatedAt` field in
   the request body. The frontend will send it once the backend supports it.
 
-The recent commit "removed unique: true from type and price" suggests uniqueness
-was too broad. A compound unique index on `(owner, name, type)` is the narrowest
-rule that fits the design.
+The compound unique index on `(owner, name, type)` is implemented, so the
+name-conflict rule (first bullet) is covered. The optimistic-concurrency 409 on
+`PATCH` (second bullet) is still open.
 
 ## 8. Optional data and uploads
 
@@ -192,9 +201,9 @@ rule that fits the design.
 
 ## 9. Suggested order
 
-1. Sessions and owner scoping (section 6, first two bullets). This is a security gap.
+1. ~~Sessions and owner scoping (section 6)~~ done.
 2. Business profile (1) and theme storage (3).
 3. Public menu endpoint (2), then the `/m/:slug` frontend route.
-4. Account changes and forgot password (6).
-5. Bulk delete (4) and item conflicts (7).
+4. Account changes and forgot password (6, the OPEN items).
+5. Bulk delete (4) and the remaining item conflict (7, the `PATCH` 409).
 6. Share image, publish control, soft delete, uploads (2, 5, 8).
