@@ -19,8 +19,10 @@ const __dirname = path.dirname(__filename);
 // Backend root: backend/
 const backendDir = path.resolve(__dirname, "..");
 
-const AUTH_RATE_LIMIT_MAX = 10;
+const LOGIN_RATE_LIMIT_MAX = 10; // failed attempts only
+const REFRESH_RATE_LIMIT_MAX = 100;
 const AUTH_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
+const TOO_MANY_REQUESTS = { message: "Too many requests, please try again later." };
 
 // Swagger UI's page uses an inline bootstrap script, so the docs paths get a
 // CSP that allows inline script/style. API routes keep helmet's default CSP.
@@ -51,7 +53,40 @@ const corsOrigin = (origin, callback) => {
   }
 };
 
-const createApp = ({ authRateLimitMax = AUTH_RATE_LIMIT_MAX } = {}) => {
+const authLimiter = (limit, extra = {}) =>
+  rateLimit({
+    windowMs: AUTH_RATE_LIMIT_WINDOW_MS,
+    limit,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: TOO_MANY_REQUESTS,
+    ...extra,
+  });
+
+// Last middleware: answers JSON instead of Express's HTML error page (which
+// includes a stack trace outside production).
+const jsonErrorHandler = (err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  const status = err?.status ?? err?.statusCode;
+  if (Number.isInteger(status) && status >= 400 && status < 500) {
+    const message =
+      status === 400
+        ? "Malformed request body."
+        : status === 413
+          ? "Request body is too large."
+          : err.expose && typeof err.message === "string"
+            ? err.message
+            : "Request failed.";
+    return res.status(status).json({ message });
+  }
+  console.error("unhandled error:", err);
+  return res.status(500).json({ message: "Internal server error." });
+};
+
+const createApp = ({
+  loginRateLimitMax = LOGIN_RATE_LIMIT_MAX,
+  refreshRateLimitMax = REFRESH_RATE_LIMIT_MAX,
+} = {}) => {
   const app = express();
 
   app.use((req, res, next) =>
@@ -63,17 +98,17 @@ const createApp = ({ authRateLimitMax = AUTH_RATE_LIMIT_MAX } = {}) => {
   app.use(express.json());
   app.use(cookieParser());
 
-  // Created per app so state never leaks between instances (tests).
-  // Keyed by client IP. Behind a reverse proxy, app.set("trust proxy", ...)
-  // must be configured, otherwise all clients share the proxy's IP.
-  const authLimiter = rateLimit({
-    windowMs: AUTH_RATE_LIMIT_WINDOW_MS,
-    limit: authRateLimitMax,
-    standardHeaders: true,
-    legacyHeaders: false,
-    message: { message: "Too many requests, please try again later." },
-  });
-  app.post(["/api/v1/auth/login", "/api/v1/auth/refresh"], authLimiter);
+  // Created per app so state never leaks between instances (tests). Separate
+  // counters: login counts only failed attempts (brute force), refresh runs on
+  // every page load/new tab so it gets a much higher budget. /auth/logout is
+  // not limited. Keyed by client IP: behind a reverse proxy set TRUST_PROXY to
+  // the hop count (applied in src/index.js), otherwise all clients share the
+  // proxy's IP and one counter.
+  app.post(
+    "/api/v1/auth/login",
+    authLimiter(loginRateLimitMax, { skipSuccessfulRequests: true }),
+  );
+  app.post("/api/v1/auth/refresh", authLimiter(refreshRateLimitMax));
 
   // API routes
   app.use("/api/v1/auth", authRouter);
@@ -92,6 +127,8 @@ const createApp = ({ authRateLimitMax = AUTH_RATE_LIMIT_MAX } = {}) => {
 
   // Serve Swagger UI's CSS, JavaScript, and other static assets
   app.use("/api-docs", express.static(swaggerUiDist.getAbsoluteFSPath()));
+
+  app.use(jsonErrorHandler);
 
   return app;
 };

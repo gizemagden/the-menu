@@ -12,7 +12,7 @@ import { startTestDb, stopTestDb, clearTestDb } from "./helpers/db.js";
 const KEYS = ["JWT_ACCESS_SECRET", "JWT_ISSUER", "JWT_AUDIENCE"];
 let saved;
 
-const app = createApp({ authRateLimitMax: 1000 });
+const app = createApp({ loginRateLimitMax: 1000, refreshRateLimitMax: 1000 });
 
 before(startTestDb);
 after(stopTestDb);

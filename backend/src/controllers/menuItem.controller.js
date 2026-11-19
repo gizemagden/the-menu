@@ -20,6 +20,12 @@ const handleError = (res, error) => {
       .status(400)
       .json({ message: first?.message ?? "Validation failed." });
   }
+  // e.g. an object or array sent for a string field on update.
+  if (error instanceof mongoose.Error.CastError) {
+    return res.status(400).json({
+      message: error.path ? `Invalid value for ${error.path}.` : "Invalid value.",
+    });
+  }
   console.error(error);
   return res.status(500).json({ message: "Internal server error." });
 };

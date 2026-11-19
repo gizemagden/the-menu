@@ -4,7 +4,7 @@ import { getAuthConfig } from "../config/auth.js";
 import { signAccessToken } from "../utils/jwt.js";
 import {
   issueRefreshToken,
-  rotateRefreshToken,
+  rotateRefreshTokenDetailed,
   revokeFamilyByToken,
 } from "../services/refreshToken.service.js";
 import { toPublicUser } from "./user.controller.js";
@@ -94,8 +94,13 @@ export const refresh = async (req, res) => {
       return res.status(401).json(INVALID_SESSION);
     }
 
-    const rotated = await rotateRefreshToken(presented);
-    if (!rotated) {
+    const rotated = await rotateRefreshTokenDetailed(presented);
+    if (rotated.status === "grace") {
+      // Lost a race with another tab using the same cookie. The winner's
+      // Set-Cookie may already have replaced it, so leave the cookie alone.
+      return res.status(401).json(INVALID_SESSION);
+    }
+    if (rotated.status !== "ok") {
       clearRefreshCookie(res);
       return res.status(401).json(INVALID_SESSION);
     }

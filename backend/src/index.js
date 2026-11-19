@@ -2,6 +2,7 @@ import dotenv from "dotenv";
 import connectDB from "./config/database.js";
 import app from "./app.js";
 import { getAuthConfig } from "./config/auth.js";
+import { parseTrustProxy } from "./config/proxy.js";
 
 dotenv.config({
   path: "./.env",
@@ -9,6 +10,10 @@ dotenv.config({
 
 const startServer = async () => {
   getAuthConfig(); // outside try: a bad auth config must stop boot
+  // Read here, not in createApp: the default app is built at import time,
+  // before dotenv.config() has run.
+  const trustProxyHops = parseTrustProxy(process.env.TRUST_PROXY);
+  if (trustProxyHops !== undefined) app.set("trust proxy", trustProxyHops);
   try {
     await connectDB();
     app.on("error", (error) => {

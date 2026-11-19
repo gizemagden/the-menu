@@ -87,8 +87,19 @@ test("CORS preflight for POST with Content-Type from a listed origin succeeds", 
   assert.match(res.headers["access-control-allow-methods"], /POST/);
 });
 
-test("11th login attempt in the window returns 429 JSON", async () => {
-  const app = createApp({ authRateLimitMax: 10 });
+test("11th failed login attempt in the window returns 429 JSON (configured max)", async () => {
+  const app = createApp({ loginRateLimitMax: 3 });
+  for (let i = 0; i < 3; i++) {
+    const res = await badLogin(app);
+    assert.equal(res.status, 401, `attempt ${i + 1}`);
+  }
+  const res = await badLogin(app);
+  assert.equal(res.status, 429);
+  assert.deepEqual(res.body, TOO_MANY);
+});
+
+test("default login limit: 10 failed attempts pass, the 11th gets 429 JSON", async () => {
+  const app = createApp();
   for (let i = 0; i < 10; i++) {
     const res = await badLogin(app);
     assert.equal(res.status, 401, `attempt ${i + 1}`);
@@ -100,8 +111,8 @@ test("11th login attempt in the window returns 429 JSON", async () => {
   assert.equal(res.headers["x-ratelimit-limit"], undefined);
 });
 
-test("refresh is rate limited too", async () => {
-  const app = createApp({ authRateLimitMax: 2 });
+test("refresh has its own limit and returns 429 JSON once exceeded", async () => {
+  const app = createApp({ refreshRateLimitMax: 2 });
   const hit = () => request(app).post("/api/v1/auth/refresh");
   assert.equal((await hit()).status, 401);
   assert.equal((await hit()).status, 401);
@@ -110,20 +121,72 @@ test("refresh is rate limited too", async () => {
   assert.deepEqual(res.body, TOO_MANY);
 });
 
+test("login and refresh do not share a counter", async () => {
+  const app = createApp({ loginRateLimitMax: 2, refreshRateLimitMax: 2 });
+  const refresh = () => request(app).post("/api/v1/auth/refresh");
+  assert.equal((await refresh()).status, 401);
+  assert.equal((await refresh()).status, 401);
+  assert.equal((await refresh()).status, 429);
+  // Refresh budget is used up; failed logins still have their own budget.
+  assert.equal((await badLogin(app)).status, 401);
+  assert.equal((await badLogin(app)).status, 401);
+  assert.equal((await badLogin(app)).status, 429);
+});
+
+test("default refresh limit allows far more than 10 calls", async () => {
+  const app = createApp();
+  for (let i = 0; i < 30; i++) {
+    const res = await request(app).post("/api/v1/auth/refresh");
+    assert.equal(res.status, 401, `refresh ${i + 1}`);
+  }
+});
+
 test("rate limit state is per app instance", async () => {
-  const a = createApp({ authRateLimitMax: 1 });
-  const b = createApp({ authRateLimitMax: 1 });
+  const a = createApp({ loginRateLimitMax: 1 });
+  const b = createApp({ loginRateLimitMax: 1 });
   assert.equal((await badLogin(a)).status, 401);
   assert.equal((await badLogin(a)).status, 429);
   assert.equal((await badLogin(b)).status, 401);
 });
 
 test("/auth/logout is not rate limited", async () => {
-  const app = createApp({ authRateLimitMax: 1 });
-  for (let i = 0; i < 5; i++) {
+  const app = createApp({ loginRateLimitMax: 1, refreshRateLimitMax: 1 });
+  for (let i = 0; i < 15; i++) {
     const res = await request(app).post("/api/v1/auth/logout");
     assert.equal(res.status, 200, `logout ${i + 1}`);
   }
+});
+
+test("with trust proxy set, clients behind the proxy get separate counters", async () => {
+  const app = createApp({ loginRateLimitMax: 1 });
+  app.set("trust proxy", 1);
+  const from = (ip) => badLogin(app).set("X-Forwarded-For", ip);
+  assert.equal((await from("203.0.113.1")).status, 401);
+  assert.equal((await from("203.0.113.1")).status, 429);
+  assert.equal((await from("203.0.113.2")).status, 401);
+});
+
+// --- JSON error handler ---
+
+test("malformed JSON body gets a 400 JSON error without a stack trace", async () => {
+  const res = await request(createApp())
+    .post("/api/v1/auth/login")
+    .set("Content-Type", "application/json")
+    .send('{"email": "a@b.c", "password":');
+  assert.equal(res.status, 400);
+  assert.match(res.headers["content-type"], /application\/json/);
+  assert.deepEqual(res.body, { message: "Malformed request body." });
+  assert.doesNotMatch(res.text, /at .*\.js/);
+});
+
+test("oversized JSON body gets a 413 JSON error", async () => {
+  const res = await request(createApp())
+    .post("/api/v1/auth/login")
+    .set("Content-Type", "application/json")
+    .send(JSON.stringify({ email: "a@b.c", password: "x".repeat(200 * 1024) }));
+  assert.equal(res.status, 413);
+  assert.match(res.headers["content-type"], /application\/json/);
+  assert.deepEqual(res.body, { message: "Request body is too large." });
 });
 
 test("/api-docs and /openapi.yaml still return 200", async () => {

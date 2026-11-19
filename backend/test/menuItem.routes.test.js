@@ -10,7 +10,7 @@ import { startTestDb, stopTestDb, clearTestDb } from "./helpers/db.js";
 const KEYS = ["JWT_ACCESS_SECRET", "JWT_ISSUER", "JWT_AUDIENCE"];
 let saved;
 
-const app = createApp({ authRateLimitMax: 1000 });
+const app = createApp({ loginRateLimitMax: 1000, refreshRateLimitMax: 1000 });
 const BASE = "/api/v1/menuItems";
 
 before(async () => {
@@ -59,6 +59,34 @@ const seed = (owner, over = {}) =>
   MenuItem.create({ ...item(over), owner: owner._id });
 
 const UNAUTH = { message: "Authentication required." };
+
+test("update with an object-valued field returns 400, not 500", async () => {
+  const a = await makeUser("alice");
+  const doc = await seed(a.user);
+  for (const body of [{ name: { a: 1 } }, { price: { $gt: "" } }, { type: ["x", "y"] }]) {
+    const res = await request(app)
+      .patch(`${BASE}/update/${doc._id}`)
+      .set(auth(a.token))
+      .send(body);
+    assert.equal(res.status, 400, `body ${JSON.stringify(body)}`);
+    assert.equal(typeof res.body.message, "string");
+  }
+  const after = await MenuItem.findById(doc._id);
+  assert.equal(after.name, "margherita");
+});
+
+test("create with an object-valued field returns 400, not 500", async () => {
+  const a = await makeUser("alice");
+  for (const over of [{ name: { a: 1 } }, { price: { $gt: "" } }]) {
+    const res = await request(app)
+      .post(`${BASE}/create`)
+      .set(auth(a.token))
+      .send(item(over));
+    assert.equal(res.status, 400, `body ${JSON.stringify(over)}`);
+    assert.equal(typeof res.body.message, "string");
+  }
+  assert.equal(await MenuItem.countDocuments(), 0);
+});
 
 test("all routes 401 without a token", async () => {
   const id = "507f1f77bcf86cd799439011";

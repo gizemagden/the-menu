@@ -13,7 +13,7 @@ const KEYS = ["JWT_ACCESS_SECRET", "JWT_ISSUER", "JWT_AUDIENCE", "NODE_ENV"];
 let saved;
 
 // High limit so the many login/refresh calls here never hit the rate limiter.
-const app = createApp({ authRateLimitMax: 1000 });
+const app = createApp({ loginRateLimitMax: 1000, refreshRateLimitMax: 1000 });
 
 before(startTestDb);
 after(stopTestDb);
@@ -322,6 +322,91 @@ test("refresh after logout is 401", async () => {
   const res = await refreshWith(token);
   assert.equal(res.status, 401);
   assert.deepEqual(res.body, INVALID_SESSION);
+});
+
+test("two parallel refreshes with the same cookie: one 200, the loser does not clear the cookie or revoke the family", async () => {
+  await makeUser();
+  const loginRes = await login({ email: EMAIL, password: PASSWORD });
+  const token = refreshCookieValue(loginRes);
+
+  const results = await Promise.all([refreshWith(token), refreshWith(token)]);
+  const winners = results.filter((r) => r.status === 200);
+  const losers = results.filter((r) => r.status !== 200);
+  assert.equal(winners.length, 1);
+  assert.equal(losers.length, 1);
+
+  const [winner] = winners;
+  const [loser] = losers;
+  const rotated = refreshCookieValue(winner);
+  assert.ok(rotated, "winner must set the rotated cookie");
+  assert.notEqual(rotated, token);
+
+  assert.equal(loser.status, 401);
+  assert.deepEqual(loser.body, INVALID_SESSION);
+  assert.equal(refreshCookieLine(loser), undefined, "loser must not touch the cookie");
+
+  assert.equal(await RefreshToken.countDocuments({ revokedAt: { $ne: null } }), 0);
+  const next = await refreshWith(rotated);
+  assert.equal(next.status, 200);
+});
+
+test("a used token presented inside the grace window gets 401 without clearing the cookie", async () => {
+  await makeUser();
+  const loginRes = await login({ email: EMAIL, password: PASSWORD });
+  const first = refreshCookieValue(loginRes);
+  const ok = await refreshWith(first);
+  assert.equal(ok.status, 200);
+
+  const late = await refreshWith(first);
+  assert.equal(late.status, 401);
+  assert.deepEqual(late.body, INVALID_SESSION);
+  assert.equal(refreshCookieLine(late), undefined);
+  assert.equal(await RefreshToken.countDocuments({ revokedAt: { $ne: null } }), 0);
+});
+
+// --- default rate limits ---
+
+test("default limits: many refreshes followed by a login never hit 429", async () => {
+  const defaults = createApp();
+  await makeUser();
+  const first = await request(defaults)
+    .post("/api/v1/auth/login")
+    .send({ email: EMAIL, password: PASSWORD });
+  assert.equal(first.status, 200);
+  let token = refreshCookieValue(first);
+  for (let i = 0; i < 15; i++) {
+    const res = await request(defaults)
+      .post("/api/v1/auth/refresh")
+      .set("Cookie", `refresh_token=${token}`);
+    assert.equal(res.status, 200, `refresh ${i + 1}`);
+    token = refreshCookieValue(res);
+  }
+  const res = await request(defaults)
+    .post("/api/v1/auth/login")
+    .send({ email: EMAIL, password: PASSWORD });
+  assert.equal(res.status, 200);
+});
+
+test("successful logins do not consume the login budget", async () => {
+  const limited = createApp({ loginRateLimitMax: 2 });
+  await makeUser();
+  for (let i = 0; i < 5; i++) {
+    const res = await request(limited)
+      .post("/api/v1/auth/login")
+      .send({ email: EMAIL, password: PASSWORD });
+    assert.equal(res.status, 200, `login ${i + 1}`);
+  }
+});
+
+test("default limits: more than 10 successful logins in a row succeed", async () => {
+  const defaults = createApp();
+  await makeUser();
+  for (let i = 0; i < 12; i++) {
+    const res = await request(defaults)
+      .post("/api/v1/auth/login")
+      .send({ email: EMAIL, password: PASSWORD });
+    assert.equal(res.status, 200, `login ${i + 1}`);
+  }
 });
 
 // --- logout ---

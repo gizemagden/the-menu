@@ -22,8 +22,11 @@ export const issueRefreshToken = async (userId, familyId = randomUUID()) => {
   return { token, familyId };
 };
 
-export const rotateRefreshToken = async (token) => {
-  if (!isTokenString(token)) return null;
+// Statuses: "ok" (rotated), "invalid" (unknown/expired/revoked),
+// "grace" (already used inside GRACE_MS: a benign race, nothing revoked),
+// "reuse" (used after GRACE_MS: the whole family has been revoked).
+export const rotateRefreshTokenDetailed = async (token) => {
+  if (!isTokenString(token)) return { status: "invalid" };
   const tokenHash = hashToken(token);
   const now = new Date();
 
@@ -41,19 +44,31 @@ export const rotateRefreshToken = async (token) => {
     // if the family is revoked, the new token must not survive it.
     if (await RefreshToken.exists({ familyId, revokedAt: { $ne: null } })) {
       await revokeFamily(familyId);
-      return null;
+      return { status: "invalid" };
     }
-    return { userId, token: next.token, familyId };
+    return { status: "ok", userId, token: next.token, familyId };
   }
 
   const existing = await RefreshToken.findOne({ tokenHash }).lean();
+  if (!existing?.usedAt) return { status: "invalid" };
   // Also fires for a used token that has expired but is still stored (the TTL
   // monitor removes docs later); revoking in that case is stricter, not weaker.
-  if (existing?.usedAt && now.getTime() - existing.usedAt.getTime() > GRACE_MS) {
+  if (now.getTime() - existing.usedAt.getTime() > GRACE_MS) {
     // Reuse of an already rotated token: assume theft, kill the whole family.
     await revokeFamily(existing.familyId);
+    return { status: "reuse" };
   }
-  return null;
+  // Inside the grace window, but the family was revoked (logout, reuse): the
+  // session is gone, so the caller should clear the cookie.
+  if (existing.revokedAt) return { status: "invalid" };
+  return { status: "grace" };
+};
+
+export const rotateRefreshToken = async (token) => {
+  const result = await rotateRefreshTokenDetailed(token);
+  if (result.status !== "ok") return null;
+  const { userId, token: next, familyId } = result;
+  return { userId, token: next, familyId };
 };
 
 const MAX_REVOKE_PASSES = 5;

@@ -8,6 +8,7 @@ import {
   GRACE_MS,
   issueRefreshToken,
   rotateRefreshToken,
+  rotateRefreshTokenDetailed,
   revokeFamilyByToken,
 } from "../src/services/refreshToken.service.js";
 
@@ -233,6 +234,67 @@ test("a token inserted after a reuse revocation's updateMany is revoked (forced 
   const family = await RefreshToken.find({ familyId: first.familyId }).lean();
   assert.equal(family.length, 3);
   for (const doc of family) assert.ok(doc.revokedAt instanceof Date, "live doc left in revoked family");
+});
+
+// --- rotateRefreshTokenDetailed ---
+
+test("detailed rotate returns status ok with the new token", async () => {
+  const uid = userId();
+  const first = await issueRefreshToken(uid);
+  const result = await rotateRefreshTokenDetailed(first.token);
+  assert.equal(result.status, "ok");
+  assert.equal(result.userId, uid);
+  assert.equal(result.familyId, first.familyId);
+  assert.match(result.token, /^[A-Za-z0-9_-]{43}$/);
+  assert.notEqual(result.token, first.token);
+});
+
+test("detailed rotate returns invalid for unknown, empty, non-string, expired and revoked tokens", async () => {
+  for (const bad of ["not-a-real-token", "", undefined, { $ne: null }]) {
+    assert.deepEqual(await rotateRefreshTokenDetailed(bad), { status: "invalid" });
+  }
+  const expired = await issueRefreshToken(userId());
+  await RefreshToken.updateOne(
+    { tokenHash: sha256(expired.token) },
+    { expiresAt: new Date(Date.now() - 1000) },
+  );
+  assert.deepEqual(await rotateRefreshTokenDetailed(expired.token), { status: "invalid" });
+
+  const revoked = await issueRefreshToken(userId());
+  await revokeFamilyByToken(revoked.token);
+  assert.deepEqual(await rotateRefreshTokenDetailed(revoked.token), { status: "invalid" });
+});
+
+test("detailed rotate returns grace for a used token inside the window and keeps the family", async () => {
+  const first = await issueRefreshToken(userId());
+  assert.equal((await rotateRefreshTokenDetailed(first.token)).status, "ok");
+  assert.deepEqual(await rotateRefreshTokenDetailed(first.token), { status: "grace" });
+  const family = await RefreshToken.find({ familyId: first.familyId }).lean();
+  for (const doc of family) assert.equal(doc.revokedAt, null);
+});
+
+test("detailed rotate returns reuse after the grace window and revokes the family", async () => {
+  const first = await issueRefreshToken(userId());
+  const second = await rotateRefreshTokenDetailed(first.token);
+  await RefreshToken.updateOne(
+    { tokenHash: sha256(first.token) },
+    { usedAt: new Date(Date.now() - GRACE_MS - 1000) },
+  );
+  assert.deepEqual(await rotateRefreshTokenDetailed(first.token), { status: "reuse" });
+  const family = await RefreshToken.find({ familyId: first.familyId }).lean();
+  for (const doc of family) assert.ok(doc.revokedAt instanceof Date);
+  assert.deepEqual(await rotateRefreshTokenDetailed(second.token), { status: "invalid" });
+});
+
+test("detailed rotate: parallel calls give exactly one ok and the rest grace", async () => {
+  const { token } = await issueRefreshToken(userId());
+  const results = await Promise.all([
+    rotateRefreshTokenDetailed(token),
+    rotateRefreshTokenDetailed(token),
+    rotateRefreshTokenDetailed(token),
+  ]);
+  const statuses = results.map((r) => r.status).sort();
+  assert.deepEqual(statuses, ["grace", "grace", "ok"]);
 });
 
 test("issue with an explicit familyId keeps that family", async () => {
