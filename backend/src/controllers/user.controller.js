@@ -93,4 +93,22 @@ const logoutUser = async (req, res) => {
   }
 };
 
-export { createUser, loginUser, logoutUser };
+const toPublicUser = (user) => ({
+  id: String(user._id),
+  email: user.email,
+  username: user.username,
+});
+
+const getMe = async (req, res) => {
+  try {
+    const user = await User.findById(req.userId);
+    if (!user) {
+      return res.status(401).json({ message: "Authentication required." });
+    }
+    res.status(200).json({ user: toPublicUser(user) });
+  } catch (error) {
+    res.status(500).json({ message: "Internal server error." });
+  }
+};
+
+export { createUser, loginUser, logoutUser, getMe, toPublicUser };
