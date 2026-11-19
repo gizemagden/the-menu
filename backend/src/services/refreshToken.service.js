@@ -35,27 +35,43 @@ export const rotateRefreshToken = async (token) => {
 
   if (claimed) {
     const userId = claimed.userId.toString();
-    const next = await issueRefreshToken(userId, claimed.familyId);
-    return { userId, token: next.token, familyId: next.familyId };
+    const { familyId } = claimed;
+    const next = await issueRefreshToken(userId, familyId);
+    // A concurrent reuse revocation may have run between our claim and insert;
+    // if the family is revoked, the new token must not survive it.
+    if (await RefreshToken.exists({ familyId, revokedAt: { $ne: null } })) {
+      await revokeFamily(familyId);
+      return null;
+    }
+    return { userId, token: next.token, familyId };
   }
 
   const existing = await RefreshToken.findOne({ tokenHash }).lean();
+  // Also fires for a used token that has expired but is still stored (the TTL
+  // monitor removes docs later); revoking in that case is stricter, not weaker.
   if (existing?.usedAt && now.getTime() - existing.usedAt.getTime() > GRACE_MS) {
     // Reuse of an already rotated token: assume theft, kill the whole family.
-    await RefreshToken.updateMany(
-      { familyId: existing.familyId, revokedAt: null },
-      { $set: { revokedAt: now } },
-    );
+    await revokeFamily(existing.familyId);
   }
   return null;
+};
+
+const MAX_REVOKE_PASSES = 5;
+
+// Repeats the updateMany so a doc inserted between a pass and its check is caught.
+const revokeFamily = async (familyId) => {
+  for (let i = 0; i < MAX_REVOKE_PASSES; i++) {
+    await RefreshToken.updateMany(
+      { familyId, revokedAt: null },
+      { $set: { revokedAt: new Date() } },
+    );
+    if (!(await RefreshToken.exists({ familyId, revokedAt: null }))) return;
+  }
 };
 
 export const revokeFamilyByToken = async (token) => {
   if (!isTokenString(token)) return;
   const existing = await RefreshToken.findOne({ tokenHash: hashToken(token) }).lean();
   if (!existing) return;
-  await RefreshToken.updateMany(
-    { familyId: existing.familyId, revokedAt: null },
-    { $set: { revokedAt: new Date() } },
-  );
+  await revokeFamily(existing.familyId);
 };

@@ -164,6 +164,77 @@ test("concurrent rotations of the same token yield exactly one new token", async
   for (const doc of family) assert.equal(doc.revokedAt, null);
 });
 
+test("a token rotated during a concurrent reuse revocation is revoked too", async () => {
+  for (let i = 0; i < 20; i++) {
+    const first = await issueRefreshToken(userId());
+    const second = await rotateRefreshToken(first.token);
+    assert.ok(second);
+    await RefreshToken.updateOne(
+      { tokenHash: sha256(first.token) },
+      { usedAt: new Date(Date.now() - GRACE_MS - 1000) },
+    );
+
+    const [thief, replay] = await Promise.all([
+      rotateRefreshToken(second.token),
+      rotateRefreshToken(first.token),
+    ]);
+    assert.equal(replay, null);
+
+    const family = await RefreshToken.find({ familyId: first.familyId }).lean();
+    for (const doc of family) {
+      assert.ok(doc.revokedAt instanceof Date, `iteration ${i}: live doc left in revoked family`);
+    }
+    if (thief) assert.equal(await rotateRefreshToken(thief.token), null);
+  }
+});
+
+test("a token inserted after a reuse revocation's updateMany is revoked (forced interleaving)", async () => {
+  const first = await issueRefreshToken(userId());
+  const second = await rotateRefreshToken(first.token);
+  await RefreshToken.updateOne(
+    { tokenHash: sha256(first.token) },
+    { usedAt: new Date(Date.now() - GRACE_MS - 1000) },
+  );
+
+  // Hold the thief's insert of C until the replay has run its family updateMany.
+  let releaseInsert;
+  const revoked = new Promise((resolve) => (releaseInsert = resolve));
+  const originalCreate = RefreshToken.create;
+  const originalUpdateMany = RefreshToken.updateMany;
+  RefreshToken.create = async function (...args) {
+    await revoked;
+    return originalCreate.apply(this, args);
+  };
+  RefreshToken.updateMany = function (...args) {
+    const query = originalUpdateMany.apply(this, args);
+    const exec = query.exec.bind(query);
+    query.exec = async (...e) => {
+      const res = await exec(...e);
+      releaseInsert();
+      return res;
+    };
+    return query;
+  };
+
+  let thief;
+  let replay;
+  try {
+    [thief, replay] = await Promise.all([
+      rotateRefreshToken(second.token),
+      rotateRefreshToken(first.token),
+    ]);
+  } finally {
+    RefreshToken.create = originalCreate;
+    RefreshToken.updateMany = originalUpdateMany;
+  }
+
+  assert.equal(replay, null);
+  assert.equal(thief, null);
+  const family = await RefreshToken.find({ familyId: first.familyId }).lean();
+  assert.equal(family.length, 3);
+  for (const doc of family) assert.ok(doc.revokedAt instanceof Date, "live doc left in revoked family");
+});
+
 test("issue with an explicit familyId keeps that family", async () => {
   const { token, familyId } = await issueRefreshToken(userId(), "fam-123");
   assert.equal(familyId, "fam-123");
