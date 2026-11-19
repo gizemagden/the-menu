@@ -1,6 +1,6 @@
 # JWT authentication design
 
-Status: approved by the user on 2026-11-19. Not committed.
+Status: approved by the user on 2026-11-19. Committed on branch `feat/jwt-auth`.
 
 ## Intent and why
 

@@ -38,7 +38,7 @@ Run each command from inside `backend/` or `frontend/`. The repo root has no `pa
 - **Backend:**
   - ES modules only. Include the `.js` extension in relative imports.
   - New endpoint flow: route in `src/routes/<name>.route.js` → handler in `src/controllers/<name>.controller.js` → schema in `src/models/<name>.model.js`. Mount routers in `src/app.js`.
-  - Controllers return JSON with a `message` field on errors and use matching HTTP status codes (400, 404, 409, 500).
+  - Controllers return JSON with a `message` field on errors and use matching HTTP status codes (400, 401, 404, 409, 429, 500).
 - **Frontend:**
   - Call the backend only through `frontend/src/api.ts`. Never call `fetch` directly in components.
   - The access token lives in memory only, inside `frontend/src/api.ts`; the session is restored via `/auth/refresh` (no user in `localStorage`).
