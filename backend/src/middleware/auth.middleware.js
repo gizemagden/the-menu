@@ -38,6 +38,6 @@ export const requireAuth = async (req, res, next) => {
     req.userId = sub;
     next();
   } catch (error) {
-    next(error);
+    return res.status(500).json({ message: "Internal server error." });
   }
 };

@@ -1,9 +1,11 @@
 import { test, before, after, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
+import express from "express";
 import request from "supertest";
 import { SignJWT } from "jose";
 import app from "../src/app.js";
 import { User } from "../src/models/user.model.js";
+import { requireAuth } from "../src/middleware/auth.middleware.js";
 import { signAccessToken } from "../src/utils/jwt.js";
 import { startTestDb, stopTestDb, clearTestDb } from "./helpers/db.js";
 
@@ -40,6 +42,8 @@ const signRaw = ({ subject, iat, exp }) => {
     .sign(new TextEncoder().encode("a".repeat(32)));
 };
 
+const UNAUTH = { message: "Authentication required." };
+
 const makeUser = () =>
   User.create({
     username: "tester",
@@ -50,7 +54,7 @@ const makeUser = () =>
 test("401 without Authorization", async () => {
   const res = await request(app).get("/api/v1/users/me");
   assert.equal(res.status, 401);
-  assert.ok(res.body.message);
+  assert.deepEqual(res.body, UNAUTH);
 });
 
 test('401 for "Bearer" with no token', async () => {
@@ -58,6 +62,7 @@ test('401 for "Bearer" with no token', async () => {
     .get("/api/v1/users/me")
     .set("Authorization", "Bearer");
   assert.equal(res.status, 401);
+  assert.deepEqual(res.body, UNAUTH);
 });
 
 test("401 for Basic scheme", async () => {
@@ -65,6 +70,7 @@ test("401 for Basic scheme", async () => {
     .get("/api/v1/users/me")
     .set("Authorization", "Basic dXNlcjpwYXNz");
   assert.equal(res.status, 401);
+  assert.deepEqual(res.body, UNAUTH);
 });
 
 test("401 for garbage token", async () => {
@@ -72,6 +78,7 @@ test("401 for garbage token", async () => {
     .get("/api/v1/users/me")
     .set("Authorization", "Bearer not.a.jwt");
   assert.equal(res.status, 401);
+  assert.deepEqual(res.body, UNAUTH);
 });
 
 test("401 for expired token", async () => {
@@ -86,6 +93,7 @@ test("401 for expired token", async () => {
     .get("/api/v1/users/me")
     .set("Authorization", `Bearer ${token}`);
   assert.equal(res.status, 401);
+  assert.deepEqual(res.body, UNAUTH);
 });
 
 test("401 for a valid token whose sub is not an ObjectId", async () => {
@@ -94,6 +102,7 @@ test("401 for a valid token whose sub is not an ObjectId", async () => {
     .get("/api/v1/users/me")
     .set("Authorization", `Bearer ${token}`);
   assert.equal(res.status, 401);
+  assert.deepEqual(res.body, UNAUTH);
 });
 
 test("401 for a valid token whose user was deleted", async () => {
@@ -104,6 +113,7 @@ test("401 for a valid token whose user was deleted", async () => {
     .get("/api/v1/users/me")
     .set("Authorization", `Bearer ${token}`);
   assert.equal(res.status, 401);
+  assert.deepEqual(res.body, UNAUTH);
 });
 
 test("200 and user object for a valid token", async () => {
@@ -120,4 +130,40 @@ test("200 and user object for a valid token", async () => {
       username: "tester",
     },
   });
+});
+
+test("requireAuth alone rejects a token for a deleted user (handler not reached)", async () => {
+  const user = await makeUser();
+  const token = await signAccessToken(String(user._id));
+  await User.deleteMany({});
+  let reached = false;
+  const probe = express();
+  probe.get("/_t", requireAuth, (req, res) => {
+    reached = true;
+    res.json({});
+  });
+  const res = await request(probe)
+    .get("/_t")
+    .set("Authorization", `Bearer ${token}`);
+  assert.equal(res.status, 401);
+  assert.deepEqual(res.body, UNAUTH);
+  assert.equal(reached, false);
+});
+
+test("500 JSON without stack when the user lookup throws", async () => {
+  const user = await makeUser();
+  const token = await signAccessToken(String(user._id));
+  const original = User.exists;
+  User.exists = () => Promise.reject(new Error("db down"));
+  try {
+    const res = await request(app)
+      .get("/api/v1/users/me")
+      .set("Authorization", `Bearer ${token}`);
+    assert.equal(res.status, 500);
+    assert.deepEqual(res.body, { message: "Internal server error." });
+    assert.ok(!res.text.includes("db down"));
+    assert.ok(!res.text.includes("at "));
+  } finally {
+    User.exists = original;
+  }
 });
