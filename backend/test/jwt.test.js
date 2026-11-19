@@ -22,11 +22,11 @@ afterEach(() => {
 
 const secret = (s = "a".repeat(32)) => new TextEncoder().encode(s);
 
-function signRaw({ key = secret(), issuer = "the-menu", audience = "the-menu-web", iat, exp }) {
+function signRaw({ key = secret(), issuer = "the-menu", audience = "the-menu-web", iat, exp, subject = "user-1" }) {
   const now = Math.floor(Date.now() / 1000);
-  return new SignJWT({})
-    .setProtectedHeader({ alg: "HS256" })
-    .setSubject("user-1")
+  const jwt = new SignJWT({}).setProtectedHeader({ alg: "HS256" });
+  if (subject !== null) jwt.setSubject(subject);
+  return jwt
     .setIssuer(issuer)
     .setAudience(audience)
     .setIssuedAt(iat ?? now)
@@ -71,4 +71,12 @@ test("rejects an unsigned alg=none token", async () => {
     .setExpirationTime(now + 900)
     .encode();
   await assert.rejects(() => verifyAccessToken(token));
+});
+
+test("rejects a token without sub", async () => {
+  const token = await signRaw({ subject: null });
+  await assert.rejects(() => verifyAccessToken(token), {
+    code: "ERR_JWT_CLAIM_VALIDATION_FAILED",
+    claim: "sub",
+  });
 });

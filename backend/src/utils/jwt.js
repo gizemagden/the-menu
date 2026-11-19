@@ -19,6 +19,7 @@ export async function verifyAccessToken(token) {
     algorithms: ["HS256"],
     issuer,
     audience,
+    requiredClaims: ["sub", "exp", "iat"],
   });
   return payload;
 }
