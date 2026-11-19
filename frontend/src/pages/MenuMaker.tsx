@@ -1,10 +1,13 @@
-import { useEffect, useMemo, useState } from "react";
-import { menuApi, type MenuItemInput } from "../api";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ApiError, menuApi, type MenuItemInput } from "../api";
 import { Alert } from "../components/Alert";
 import { Badge } from "../components/Badge";
+import { ConfirmDialog } from "../components/ConfirmDialog";
 import { ErrorBanner } from "../components/ErrorBanner";
+import { UndoToast } from "../components/UndoToast";
 import {
   AlertIcon,
+  CloseIcon,
   DocIcon,
   EditIcon,
   GridIcon,
@@ -22,6 +25,28 @@ type View = "grid" | "list";
 type Editor = { item: MenuItem | null } | null;
 
 const ALL = "All";
+/** How long a delete can be undone before it is sent to the server. */
+const UNDO_MS = 6000;
+
+function SelectBox({
+  checked,
+  label,
+  onChange,
+}: {
+  checked: boolean;
+  label: string;
+  onChange: () => void;
+}) {
+  return (
+    <input
+      aria-label={label}
+      checked={checked}
+      className="size-5 flex-none cursor-pointer accent-(--accent)"
+      onChange={onChange}
+      type="checkbox"
+    />
+  );
+}
 
 function ItemActions({
   item,
@@ -65,6 +90,17 @@ export default function MenuMaker() {
   const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [conflict, setConflict] = useState(false);
+
+  // Delete flow: confirm dialog, then a short undo window before the request.
+  const [toDelete, setToDelete] = useState<MenuItem[] | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [undo, setUndo] = useState<{
+    removed: MenuItem[];
+    message: string;
+  } | null>(null);
+  const timer = useRef<number | undefined>(undefined);
+  const pending = useRef<MenuItem[]>([]);
 
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState(ALL);
@@ -73,6 +109,73 @@ export default function MenuMaker() {
 
   async function refresh() {
     setItems(await menuApi.list());
+  }
+
+  /** Send the delete requests for everything still waiting in the undo window. */
+  const commitDeletes = useCallback(async () => {
+    window.clearTimeout(timer.current);
+    const batch = pending.current;
+    pending.current = [];
+    setUndo(null);
+    if (batch.length === 0) return;
+
+    const results = await Promise.allSettled(
+      batch.map((item) => menuApi.remove(item._id)),
+    );
+    const failed = batch.filter((_, i) => results[i].status === "rejected");
+    if (failed.length > 0) {
+      setError(
+        `Could not delete ${failed.length === 1 ? `“${failed[0].name}”` : `${failed.length} items`}. ${failed.length === 1 ? "It was" : "They were"} put back.`,
+      );
+      setItems((current) => [...current, ...failed]);
+    }
+  }, []);
+
+  // Leaving the page makes pending deletes final instead of dropping them.
+  useEffect(() => {
+    return () => {
+      window.clearTimeout(timer.current);
+      const batch = pending.current;
+      pending.current = [];
+      for (const item of batch) void menuApi.remove(item._id).catch(() => {});
+    };
+  }, []);
+
+  async function deleteItems(batch: MenuItem[]) {
+    // A new delete makes the previous one final.
+    await commitDeletes();
+    const ids = new Set(batch.map((item) => item._id));
+    pending.current = batch;
+    setItems((current) => current.filter((item) => !ids.has(item._id)));
+    setSelected(new Set());
+    setToDelete(null);
+    setError(null);
+    setNotice(null);
+    setUndo({
+      removed: batch,
+      message:
+        batch.length === 1
+          ? `Deleted “${batch[0].name}”`
+          : `Deleted ${batch.length} items`,
+    });
+    timer.current = window.setTimeout(() => void commitDeletes(), UNDO_MS);
+  }
+
+  function undoDelete() {
+    if (!undo) return;
+    window.clearTimeout(timer.current);
+    pending.current = [];
+    setItems((current) => [...current, ...undo.removed]);
+    setUndo(null);
+  }
+
+  function toggle(id: string) {
+    setSelected((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
   }
 
   useEffect(() => {
@@ -130,11 +233,13 @@ export default function MenuMaker() {
   function openEditor(item: MenuItem | null) {
     setEditor({ item });
     setError(null);
+    setConflict(false);
     setNotice(null);
   }
 
   async function onSubmit(input: MenuItemInput) {
     setError(null);
+    setConflict(false);
     setNotice(null);
     setBusy(true);
 
@@ -149,29 +254,19 @@ export default function MenuMaker() {
       setEditor(null);
       await refresh();
     } catch (err) {
+      setConflict(err instanceof ApiError && err.status === 409);
       setError(err instanceof Error ? err.message : "Could not save the item.");
     } finally {
       setBusy(false);
     }
   }
 
-  async function onDelete(item: MenuItem) {
-    if (!window.confirm(`Delete “${item.name}”?`)) return;
+  const allShownSelected =
+    rows.length > 0 && rows.every((item) => selected.has(item._id));
+  const selectedItems = items.filter((item) => selected.has(item._id));
 
-    setError(null);
-    setNotice(null);
-    setBusy(true);
-    try {
-      await menuApi.remove(item._id);
-      setNotice("Item deleted.");
-      await refresh();
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Could not delete the item.",
-      );
-    } finally {
-      setBusy(false);
-    }
+  function toggleAllShown() {
+    setSelected(allShownSelected ? new Set() : new Set(rows.map((i) => i._id)));
   }
 
   const hasItems = items.length > 0;
@@ -193,7 +288,7 @@ export default function MenuMaker() {
     <ItemActions
       busy={busy}
       item={item}
-      onDelete={() => void onDelete(item)}
+      onDelete={() => setToDelete([item])}
       onEdit={() => openEditor(item)}
     />
   );
@@ -434,15 +529,62 @@ export default function MenuMaker() {
         </div>
       ) : null}
 
+      {selected.size > 0 ? (
+        <div
+          className="sticky top-2 z-10 flex flex-wrap items-center gap-3 rounded-lg bg-inverse px-4 py-2 text-on-inverse shadow-md"
+          role="region"
+          aria-label="Bulk actions"
+        >
+          <p className="flex-1 text-[15px] font-semibold">
+            {selected.size} selected
+          </p>
+          <button
+            className="inline-flex min-h-11 cursor-pointer items-center rounded-md px-3 text-[15px] font-semibold underline underline-offset-2"
+            onClick={toggleAllShown}
+            type="button"
+          >
+            {allShownSelected ? "Deselect all" : `Select all ${rows.length}`}
+          </button>
+          <button
+            className="btn-danger"
+            disabled={busy}
+            onClick={() => setToDelete(selectedItems)}
+            type="button"
+          >
+            <TrashIcon />
+            Delete
+          </button>
+          <button
+            aria-label="Clear selection"
+            className="inline-flex size-11 cursor-pointer items-center justify-center rounded-md hover:opacity-80"
+            onClick={() => setSelected(new Set())}
+            type="button"
+          >
+            <CloseIcon />
+          </button>
+        </div>
+      ) : null}
+
       {rows.length > 0 && view === "grid" ? (
         <ul className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-4 p-0">
           {rows.map((item) => (
             <li
-              className="flex min-w-0 flex-col gap-2.5 rounded-lg border border-line bg-surface p-4.5 shadow-sm"
+              className={`flex min-w-0 flex-col gap-2.5 rounded-lg border bg-surface p-4.5 shadow-sm ${
+                selected.has(item._id)
+                  ? "border-accent bg-accent-soft"
+                  : "border-line"
+              }`}
               key={item._id}
             >
               <div className="flex items-start justify-between gap-3">
-                <Badge>{item.type}</Badge>
+                <span className="flex items-center gap-2.5">
+                  <SelectBox
+                    checked={selected.has(item._id)}
+                    label={`Select ${item.name}`}
+                    onChange={() => toggle(item._id)}
+                  />
+                  <Badge>{item.type}</Badge>
+                </span>
                 <span className="font-display text-xl leading-none font-bold whitespace-nowrap tabular-nums">
                   {formatPrice(item.price)}
                 </span>
@@ -469,7 +611,14 @@ export default function MenuMaker() {
           <table className="w-full min-w-160 border-collapse text-[15px]">
             <thead>
               <tr className="bg-surface-2 text-left text-xs font-semibold text-muted">
-                <th className="py-3 pr-4 pl-5" scope="col">
+                <th className="w-12 py-3 pl-5" scope="col">
+                  <SelectBox
+                    checked={allShownSelected}
+                    label="Select all shown items"
+                    onChange={toggleAllShown}
+                  />
+                </th>
+                <th className="py-3 pr-4" scope="col">
                   Name
                 </th>
                 <th className="w-37.5 px-4 py-3" scope="col">
@@ -485,8 +634,18 @@ export default function MenuMaker() {
             </thead>
             <tbody>
               {rows.map((item) => (
-                <tr className="border-t border-line" key={item._id}>
-                  <td className="py-3.5 pr-4 pl-5 align-top">
+                <tr
+                  className={`border-t border-line ${selected.has(item._id) ? "bg-accent-soft" : ""}`}
+                  key={item._id}
+                >
+                  <td className="py-3.5 pl-5 align-top">
+                    <SelectBox
+                      checked={selected.has(item._id)}
+                      label={`Select ${item.name}`}
+                      onChange={() => toggle(item._id)}
+                    />
+                  </td>
+                  <td className="py-3.5 pr-4 align-top">
                     <div className="flex max-w-155 flex-col gap-0.5">
                       <span className="line-clamp-2 font-semibold wrap-anywhere">
                         {item.name}
@@ -523,6 +682,7 @@ export default function MenuMaker() {
         <ItemEditor
           busy={busy}
           categories={[...categories.keys()]}
+          conflict={conflict}
           error={error}
           item={editor.item}
           key={editor.item?._id ?? "new"}
@@ -531,6 +691,34 @@ export default function MenuMaker() {
             setError(null);
           }}
           onSubmit={(input) => void onSubmit(input)}
+        />
+      ) : null}
+
+      {toDelete ? (
+        <ConfirmDialog
+          confirmLabel={
+            toDelete.length === 1 ? "Delete item" : `Delete ${toDelete.length} items`
+          }
+          onCancel={() => setToDelete(null)}
+          onConfirm={() => void deleteItems(toDelete)}
+          title={
+            toDelete.length === 1
+              ? `Delete “${toDelete[0].name}”?`
+              : `Delete ${toDelete.length} items?`
+          }
+        >
+          {toDelete.length === 1
+            ? "It will be removed from your menu."
+            : "They will be removed from your menu."}{" "}
+          You’ll have a few seconds to undo.
+        </ConfirmDialog>
+      ) : null}
+
+      {undo ? (
+        <UndoToast
+          message={undo.message}
+          onDismiss={() => void commitDeletes()}
+          onUndo={undoDelete}
         />
       ) : null}
     </main>

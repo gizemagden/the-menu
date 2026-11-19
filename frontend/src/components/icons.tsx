@@ -104,6 +104,33 @@ export const MoonIcon = () => (
   </Icon>
 );
 
+export const SettingsIcon = ({ size = 20 }: { size?: number }) => (
+  <Icon size={size}>
+    <circle cx="12" cy="12" r="3" />
+    <path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1" />
+  </Icon>
+);
+
+export const EyeIcon = ({ size = 20 }: { size?: number }) => (
+  <Icon size={size}>
+    <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" />
+    <circle cx="12" cy="12" r="3" />
+  </Icon>
+);
+
+export const PaletteIcon = ({ size = 20 }: { size?: number }) => (
+  <Icon size={size}>
+    <path d="M12 3a9 9 0 1 0 0 18c1.5 0 2-1 1.5-2.2-.5-1.2.3-2.3 1.6-2.3H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3z" />
+    <path d="M7.5 11h.01M10 7.5h.01M14.5 7.5h.01" />
+  </Icon>
+);
+
+export const CheckIcon = () => (
+  <Icon strokeWidth={2.4}>
+    <path d="m5 12 5 5 9-10" />
+  </Icon>
+);
+
 export const SunIcon = () => (
   <Icon size={20}>
     <circle cx="12" cy="12" r="4" />

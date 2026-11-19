@@ -29,7 +29,7 @@ export default function Login() {
   return (
     <AuthLayout
       title="Welcome back"
-      subtitle="Log in to manage your restaurant menu."
+      subtitle="Log in to manage your menu."
     >
       <form className="space-y-4" onSubmit={onSubmit}>
         <ErrorBanner message={error} />

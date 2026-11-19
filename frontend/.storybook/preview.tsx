@@ -24,6 +24,11 @@ const preview: Preview = {
       SESSION_KEY,
       JSON.stringify({ id: 'u1', email: 'chef@example.com', username: 'chef' }),
     );
+    // Skip onboarding so pages like Home render their own content.
+    localStorage.setItem(
+      'the-menu:profile',
+      JSON.stringify({ businessName: 'Olive & Ember', onboarded: true }),
+    );
   },
   decorators: [
     (Story) => (

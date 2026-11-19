@@ -2,7 +2,7 @@
 
 ## 1. System Overview & Tech Stack
 
-- **Purpose:** "The Menu" is a full-stack web app for managing users and restaurant menu items.
+- **Purpose:** "The Menu" is a full-stack web app for managing users and menu items (a catalog of offerings with a description and price). It is for any service or product business (restaurants, hair studios, photo studios, and so on), not only restaurants. Use neutral wording ("item", "category", "customer") in code and UI text rather than restaurant-specific terms. See `docs/design-brief.md`.
 - **Stack:**
   - `backend/`: Node.js (ES modules), Express 5, MongoDB via Mongoose; API documented with OpenAPI (`backend/openapi.yaml`) and served by Swagger UI at `/api-docs`.
   - `frontend/`: React 19, TypeScript, Vite, Tailwind CSS, React Router.
