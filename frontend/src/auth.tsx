@@ -14,9 +14,8 @@ import {
   type Credentials,
   type SignupInput,
 } from "./api";
+import { SESSION_REFRESH_RETRY_MS } from "./sessionRetry";
 import type { User } from "./types";
-
-const RESTORE_RETRY_MS = 300;
 
 type Restored = { accessToken: string; user: User } | null;
 
@@ -48,7 +47,7 @@ function restoreSession(): Promise<Restored> {
       const first = await attemptRefresh();
       if (first) return first;
       // One retry covers a second tab racing on the same refresh cookie.
-      await new Promise((resolve) => setTimeout(resolve, RESTORE_RETRY_MS));
+      await new Promise((resolve) => setTimeout(resolve, SESSION_REFRESH_RETRY_MS));
       return attemptRefresh();
     })().finally(() => {
       restoreInFlight = null;

@@ -61,8 +61,8 @@ export default function Signup() {
           Password
           <input
             className="input mt-1"
-            maxLength={50}
-            minLength={6}
+            maxLength={72}
+            minLength={8}
             onChange={(event) => setPassword(event.target.value)}
             required
             type="password"

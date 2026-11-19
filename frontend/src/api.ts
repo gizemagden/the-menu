@@ -1,3 +1,4 @@
+import { SESSION_REFRESH_RETRY_MS } from "./sessionRetry";
 import type { MenuItem, User } from "./types";
 
 export type ApiResult = {
@@ -23,9 +24,11 @@ function messageFrom(body: unknown, fallback: string) {
   return fallback;
 }
 
+type RefreshOutcome = "ok" | "expired" | "transient";
+
 let accessToken: string | null = null;
 const sessionExpiredHandlers = new Set<() => void>();
-let refreshInFlight: Promise<boolean> | null = null;
+let refreshInFlight: Promise<RefreshOutcome> | null = null;
 
 export function setAccessToken(token: string | null) {
   accessToken = token;
@@ -76,29 +79,47 @@ async function send(
   };
 }
 
-// Resolves true when a new access token was stored, false when the server
-// rejected the session. Network/timeout errors reject and leave state alone.
-function refreshSession(): Promise<boolean> {
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function expireSession() {
+  accessToken = null;
+  for (const handler of [...sessionExpiredHandlers]) {
+    try {
+      handler();
+    } catch {
+      // A failing listener must not affect other listeners or the caller.
+    }
+  }
+}
+
+// Mid-session refresh. Resolves "ok" when a new access token was stored,
+// "expired" only when the server answered 401 twice (one retry covers another
+// tab rotating the shared cookie at the same moment), and "transient" for any
+// other answer (429, 5xx): the session is kept. Network/timeout errors reject
+// and leave state alone. All concurrent callers share one attempt, retry
+// included. Session restore (authApi.refresh in auth.tsx) does not go through
+// here and has its own retry.
+function refreshSession(): Promise<RefreshOutcome> {
   refreshInFlight ??= (async () => {
     try {
-      const result = await send("/auth/refresh", { method: "POST" }, null);
+      let result = await send("/auth/refresh", { method: "POST" }, null);
+      if (result.status === 401) {
+        await wait(SESSION_REFRESH_RETRY_MS);
+        result = await send("/auth/refresh", { method: "POST" }, null);
+      }
       const token =
         result.body && typeof result.body === "object"
           ? (result.body as { accessToken?: unknown }).accessToken
           : undefined;
       if (result.ok && typeof token === "string") {
         accessToken = token;
-        return true;
+        return "ok";
       }
-      accessToken = null;
-      for (const handler of [...sessionExpiredHandlers]) {
-        try {
-          handler();
-        } catch {
-          // A failing listener must not affect other listeners or the caller.
-        }
+      if (result.status === 401) {
+        expireSession();
+        return "expired";
       }
-      return false;
+      return "transient";
     } finally {
       refreshInFlight = null;
     }
@@ -117,7 +138,7 @@ export async function callApi(
 
   // Another request may already have refreshed while this one was in flight.
   const alreadyRefreshed = accessToken !== null && accessToken !== sentToken;
-  if (!alreadyRefreshed && !(await refreshSession())) return result;
+  if (!alreadyRefreshed && (await refreshSession()) !== "ok") return result;
 
   return send(path, options, accessToken);
 }

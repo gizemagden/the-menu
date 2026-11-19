@@ -6,6 +6,7 @@ import {
   onSessionExpired,
   setAccessToken,
 } from "./api";
+import { SESSION_REFRESH_RETRY_MS } from "./sessionRetry";
 
 function mockFetch(status: number, body: unknown) {
   const fetchMock = vi.fn().mockResolvedValue(
@@ -76,7 +77,24 @@ function urlsOf(fetchMock: ReturnType<typeof vi.fn>) {
 const LIST = "/api/v1/menuItems/getMenuItems";
 const REFRESH = "/api/v1/auth/refresh";
 
+// Resolves `pending` after firing the refresh retry timer (fake timers).
+async function afterRetry<T>(pending: Promise<T>): Promise<T> {
+  await vi.waitFor(() => {
+    if (vi.getTimerCount() === 0) throw new Error("retry not scheduled yet");
+  });
+  await vi.advanceTimersByTimeAsync(SESSION_REFRESH_RETRY_MS);
+  return pending;
+}
+
 describe("token layer", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("attaches the bearer token", async () => {
     const fetchMock = vi.fn().mockResolvedValue(json(200, []));
     vi.stubGlobal("fetch", fetchMock);
@@ -148,7 +166,7 @@ describe("token layer", () => {
     expect(urlsOf(fetchMock)).toEqual([LIST, REFRESH, LIST]);
   });
 
-  it("failed refresh clears the token and fires onSessionExpired once", async () => {
+  it("refresh 401 twice clears the token and fires onSessionExpired once", async () => {
     const fetchMock = vi.fn(async (url: string) =>
       url === REFRESH
         ? json(401, { message: "Invalid or expired session." })
@@ -159,15 +177,98 @@ describe("token layer", () => {
     const off = onSessionExpired(handler);
     setAccessToken("old");
 
-    const error = await menuApi.list().catch((e: unknown) => e);
+    const error = await afterRetry(menuApi.list().catch((e: unknown) => e));
 
     expect(error).toMatchObject({ status: 401, message: "Authentication required." });
+    expect(urlsOf(fetchMock)).toEqual([LIST, REFRESH, REFRESH]);
     expect(handler).toHaveBeenCalledTimes(1);
     off();
 
     fetchMock.mockClear();
-    await menuApi.list().catch(() => undefined);
+    await afterRetry(menuApi.list().catch(() => undefined));
     expect(headersOf(fetchMock.mock.calls[0])).not.toHaveProperty("Authorization");
+  });
+
+  it("refresh 401 then 200 on the retry: request succeeds and no expiry event", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(json(401, { message: "Authentication required." }))
+      .mockResolvedValueOnce(json(401, { message: "Invalid or expired session." }))
+      .mockResolvedValueOnce(json(200, { accessToken: "tok-2", user }))
+      .mockResolvedValueOnce(json(200, []));
+    vi.stubGlobal("fetch", fetchMock);
+    const handler = vi.fn();
+    subscribe(handler);
+    setAccessToken("old");
+
+    await expect(afterRetry(menuApi.list())).resolves.toEqual([]);
+
+    expect(urlsOf(fetchMock)).toEqual([LIST, REFRESH, REFRESH, LIST]);
+    expect(headersOf(fetchMock.mock.calls[3]).Authorization).toBe("Bearer tok-2");
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("concurrent 401s share the whole refresh-with-retry attempt", async () => {
+    let refreshCalls = 0;
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === REFRESH) {
+        refreshCalls++;
+        return refreshCalls === 1
+          ? json(401, { message: "Invalid or expired session." })
+          : json(200, { accessToken: "tok-2", user });
+      }
+      const auth = ((init?.headers ?? {}) as Record<string, string>).Authorization;
+      return auth === "Bearer tok-2" ? json(200, []) : json(401, { message: "x" });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    setAccessToken("old");
+
+    await afterRetry(Promise.all([menuApi.list(), menuApi.list(), menuApi.list()]));
+
+    expect(refreshCalls).toBe(2);
+  });
+
+  it.each([429, 503, 500])(
+    "refresh %i is transient: keeps the token, no expiry event, surfaces the original 401",
+    async (status) => {
+      const fetchMock = vi.fn(async (url: string) =>
+        url === REFRESH
+          ? json(status, { message: "Too many requests, please try again later." })
+          : json(401, { message: "Authentication required." }),
+      );
+      vi.stubGlobal("fetch", fetchMock);
+      const handler = vi.fn();
+      subscribe(handler);
+      setAccessToken("keep-me");
+
+      const error = await menuApi.list().catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(ApiError);
+      expect(error).toMatchObject({ status: 401, message: "Authentication required." });
+      expect(urlsOf(fetchMock)).toEqual([LIST, REFRESH]);
+      expect(handler).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
+
+      fetchMock.mockClear();
+      await menuApi.list().catch(() => undefined);
+      expect(headersOf(fetchMock.mock.calls[0]).Authorization).toBe("Bearer keep-me");
+    },
+  );
+
+  it("authApi.refresh() (restore path) does not retry on 401 itself", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(json(401, { message: "Invalid or expired session." }));
+    vi.stubGlobal("fetch", fetchMock);
+    const handler = vi.fn();
+    subscribe(handler);
+
+    const error = await authApi.refresh().catch((e: unknown) => e);
+
+    expect(error).toMatchObject({ status: 401 });
+    expect(urlsOf(fetchMock)).toEqual([REFRESH]);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(handler).not.toHaveBeenCalled();
   });
 
   it("a network error during refresh keeps the token and does not fire onSessionExpired", async () => {
@@ -265,7 +366,7 @@ describe("token layer", () => {
     off();
     setAccessToken("old");
 
-    await menuApi.list().catch(() => undefined);
+    await afterRetry(menuApi.list().catch(() => undefined));
 
     expect(handler).not.toHaveBeenCalled();
   });
@@ -286,21 +387,24 @@ describe("token layer", () => {
     subscribe(second);
     setAccessToken("old");
 
-    const errors = await Promise.all([
-      menuApi.list().catch((e: unknown) => e),
-      menuApi.list().catch((e: unknown) => e),
-    ]);
+    const errors = await afterRetry(
+      Promise.all([
+        menuApi.list().catch((e: unknown) => e),
+        menuApi.list().catch((e: unknown) => e),
+      ]),
+    );
 
     for (const error of errors) {
       expect(error).toBeInstanceOf(ApiError);
       expect(error).toMatchObject({ status: 401, message: "Authentication required." });
     }
-    expect(urlsOf(fetchMock).filter((u) => u === REFRESH)).toHaveLength(1);
+    // One shared attempt: first try plus its single retry.
+    expect(urlsOf(fetchMock).filter((u) => u === REFRESH)).toHaveLength(2);
     expect(thrower).toHaveBeenCalledTimes(1);
     expect(second).toHaveBeenCalledTimes(1);
 
     fetchMock.mockClear();
-    await menuApi.list().catch(() => undefined);
+    await afterRetry(menuApi.list().catch(() => undefined));
     expect(headersOf(fetchMock.mock.calls[0])).not.toHaveProperty("Authorization");
   });
 });

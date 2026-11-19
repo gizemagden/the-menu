@@ -2,7 +2,7 @@ import { Link } from "react-router-dom";
 import { useAuth } from "../auth";
 
 export default function NotFound() {
-  const { user } = useAuth();
+  const { user, loading } = useAuth();
 
   return (
     <main className="flex min-h-screen flex-col items-center justify-center gap-4 bg-canvas px-6 text-center text-ink">
@@ -13,9 +13,12 @@ export default function NotFound() {
       <p className="max-w-90 text-muted">
         The link may be old or mistyped. Nothing on your menu has changed.
       </p>
-      <Link className="btn w-auto" to={user ? "/home" : "/login"}>
-        {user ? "Back to Home" : "Back to log in"}
-      </Link>
+      {/* Hidden while the session restores, so it never flashes the wrong target. */}
+      {!loading && (
+        <Link className="btn w-auto" to={user ? "/home" : "/login"}>
+          {user ? "Back to Home" : "Back to log in"}
+        </Link>
+      )}
     </main>
   );
 }
