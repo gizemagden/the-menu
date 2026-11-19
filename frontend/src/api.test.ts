@@ -15,6 +15,14 @@ function mockFetch(status: number, body: unknown) {
   return fetchMock;
 }
 
+const unsubscribers: Array<() => void> = [];
+
+function subscribe(handler: () => void) {
+  const off = onSessionExpired(handler);
+  unsubscribers.push(off);
+  return off;
+}
+
 beforeEach(() => {
   setAccessToken(null);
 });
@@ -22,6 +30,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   setAccessToken(null);
+  unsubscribers.splice(0).forEach((off) => off());
 });
 
 describe("menuApi", () => {
@@ -259,5 +268,39 @@ describe("token layer", () => {
     await menuApi.list().catch(() => undefined);
 
     expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("a throwing session-expired handler does not stop others or change the 401 outcome", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === REFRESH) {
+        return json(401, { message: "Invalid or expired session." });
+      }
+      return json(401, { message: "Authentication required." });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const thrower = vi.fn(() => {
+      throw new Error("handler blew up");
+    });
+    const second = vi.fn();
+    subscribe(thrower);
+    subscribe(second);
+    setAccessToken("old");
+
+    const errors = await Promise.all([
+      menuApi.list().catch((e: unknown) => e),
+      menuApi.list().catch((e: unknown) => e),
+    ]);
+
+    for (const error of errors) {
+      expect(error).toBeInstanceOf(ApiError);
+      expect(error).toMatchObject({ status: 401, message: "Authentication required." });
+    }
+    expect(urlsOf(fetchMock).filter((u) => u === REFRESH)).toHaveLength(1);
+    expect(thrower).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledTimes(1);
+
+    fetchMock.mockClear();
+    await menuApi.list().catch(() => undefined);
+    expect(headersOf(fetchMock.mock.calls[0])).not.toHaveProperty("Authorization");
   });
 });

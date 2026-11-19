@@ -91,7 +91,13 @@ function refreshSession(): Promise<boolean> {
         return true;
       }
       accessToken = null;
-      sessionExpiredHandlers.forEach((handler) => handler());
+      for (const handler of [...sessionExpiredHandlers]) {
+        try {
+          handler();
+        } catch {
+          // A failing listener must not affect other listeners or the caller.
+        }
+      }
       return false;
     } finally {
       refreshInFlight = null;
