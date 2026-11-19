@@ -14,7 +14,7 @@ Requires Node.js and a running MongoDB instance.
 ```bash
 # Backend (http://localhost:4000)
 cd backend
-cp .env.example .env   # then set MONGODB_URI
+cp .env.example .env   # then set MONGODB_URI, JWT_ACCESS_SECRET (at least 32 random bytes), JWT_ISSUER, JWT_AUDIENCE, ALLOWED_ORIGINS
 npm install
 npm run dev
 
@@ -26,14 +26,14 @@ npm run dev
 
 ## API
 
-- Base path: `/api/v1` (`/users`, `/menuItems`)
+- Base path: `/api/v1` (`/auth`, `/users`, `/menuItems`)
 - Swagger UI: http://localhost:4000/api-docs
 - Spec: `backend/openapi.yaml`
 
 ## Tests
 
 - Frontend: `cd frontend && npm test`
-- Backend: none yet
+- Backend: `cd backend && npm test`
 
 ## Working with AI agents
 
