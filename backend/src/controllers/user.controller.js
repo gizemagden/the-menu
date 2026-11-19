@@ -1,95 +1,57 @@
 import { User } from "../models/user.model.js";
 
+const PASSWORD_MIN = 8;
+// bcrypt only uses the first 72 bytes of a password.
+const PASSWORD_MAX = 72;
+
 const createUser = async (req, res) => {
   try {
-    const { username, email, password } = req.body;
+    const { username, email, password } = req.body ?? {};
 
-    if (!username || !email || !password) {
+    if (
+      typeof username !== "string" ||
+      typeof email !== "string" ||
+      typeof password !== "string" ||
+      !username.trim() ||
+      !email.trim() ||
+      !password
+    ) {
       return res.status(400).json({
-        message: "All fields are required.",
+        message: "Username, email and password are required strings.",
       });
     }
 
-    // add password character (min-max) length checks!!
-    // also check if there is another check that needs to be added.
+    if (password.length < PASSWORD_MIN || password.length > PASSWORD_MAX) {
+      return res.status(400).json({
+        message: `Password must be ${PASSWORD_MIN} to ${PASSWORD_MAX} characters.`,
+      });
+    }
 
-    const isExistingUser = await User.findOne({ email: email.toLowerCase() });
+    const normalizedEmail = email.trim().toLowerCase();
+    const isExistingUser = await User.findOne({ email: normalizedEmail });
     if (isExistingUser) {
       return res.status(409).json({ message: "The user already exists." });
     }
 
     const user = await User.create({
       username,
-      email: email.toLowerCase(),
+      email: normalizedEmail,
       password,
-      loggedIn: false,
     });
-    console.log("Creating user.1..", user);
 
     res.status(201).json({
       message: "User is created.",
-      user: { id: user._id, email: user.email, username: user.username },
+      user: toPublicUser(user),
     });
   } catch (error) {
-    console.log("error", error);
-    res.status(500).json({ message: "Internal server error!!" });
-  }
-};
-
-const loginUser = async (req, res) => {
-  try {
-    const { email, password } = req.body;
-
-    const user = await User.findOne({
-      email: email.toLowerCase(),
-    });
-
-    if (!user) {
-      return res.status(400).json({
-        message: "User not found",
-      });
+    if (error?.code === 11000) {
+      return res.status(409).json({ message: "The user already exists." });
     }
-
-    const doPasswordsMatch = await user.comparePassword(password);
-    if (!doPasswordsMatch)
-      return res.status(400).json({
-        message: "Invalid credentials.",
-      });
-
-    res.status(200).json({
-      message: "Login is successfull",
-      user: {
-        id: user._id,
-        email: user.email,
-        username: user.username,
-      },
-    });
-  } catch (error) {
-    res.status(500).json({
-      message: "Internal server error",
-    });
-  }
-};
-
-const logoutUser = async (req, res) => {
-  try {
-    const { email } = req.body;
-    const user = await User.findOne({
-      email,
-    });
-    if (!user) {
-      return res.status(404).json({
-        message: "User not found.",
-      });
+    if (error?.name === "ValidationError") {
+      return res.status(400).json({ message: "Invalid user data." });
     }
-
-    res.status(200).json({
-      message: "Logout is successfull.",
-    });
-  } catch (error) {
-    res.status(500).json({
-      message: "Internal server error.",
-    });
+    console.error("createUser failed:", error);
+    res.status(500).json({ message: "Internal server error." });
   }
 };
 
@@ -111,4 +73,4 @@ const getMe = async (req, res) => {
   }
 };
 
-export { createUser, loginUser, logoutUser, getMe, toPublicUser };
+export { createUser, getMe, toPublicUser };

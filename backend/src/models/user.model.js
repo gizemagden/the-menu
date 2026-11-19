@@ -15,8 +15,9 @@ const userSchema = new Schema(
     password: {
       type: String,
       required: true,
-      minLength: 6,
-      maxLength: 50,
+      // Validated before the pre-save hook hashes it; 72 is bcrypt's limit.
+      minLength: 8,
+      maxLength: 72,
     },
     email: {
       type: String,
