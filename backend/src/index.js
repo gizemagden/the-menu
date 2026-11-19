@@ -1,12 +1,14 @@
 import dotenv from "dotenv";
 import connectDB from "./config/database.js";
 import app from "./app.js";
+import { getAuthConfig } from "./config/auth.js";
 
 dotenv.config({
   path: "./.env",
 });
 
 const startServer = async () => {
+  getAuthConfig(); // outside try: a bad auth config must stop boot
   try {
     await connectDB();
     app.on("error", (error) => {
