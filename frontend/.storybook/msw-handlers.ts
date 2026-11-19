@@ -25,6 +25,17 @@ export const sampleItems: MenuItem[] = [
   },
 ];
 
+export const sampleUser = { id: 'u1', email: 'chef@example.com', username: 'chef' };
+
+/**
+ * Stories render signed in because `POST /api/v1/auth/refresh` succeeds by default.
+ * To render a story signed OUT, override it in the story:
+ *   beforeEach({ msw }) { msw.use(signedOutRefreshHandler); }
+ */
+export const signedOutRefreshHandler = http.post('/api/v1/auth/refresh', () =>
+  HttpResponse.json({ message: 'unauthorized' }, { status: 401 }),
+);
+
 export const mswHandlers = [
   http.get('/api/v1/menuItems/getMenuItems', () => HttpResponse.json(sampleItems)),
   http.post('/api/v1/menuItems/create', () =>
@@ -36,14 +47,15 @@ export const mswHandlers = [
   http.delete('/api/v1/menuItems/delete/:id', () =>
     HttpResponse.json({ message: 'deleted' }),
   ),
-  http.post('/api/v1/users/login', () =>
-    HttpResponse.json({
-      message: 'ok',
-      user: { id: 'u1', email: 'chef@example.com', username: 'chef' },
-    }),
+  http.post('/api/v1/auth/login', () =>
+    HttpResponse.json({ message: 'ok', user: sampleUser, accessToken: 'story-token' }),
   ),
+  http.post('/api/v1/auth/refresh', () =>
+    HttpResponse.json({ accessToken: 'story-token', user: sampleUser }),
+  ),
+  http.post('/api/v1/auth/logout', () => HttpResponse.json({ message: 'ok' })),
+  http.get('/api/v1/users/me', () => HttpResponse.json({ user: sampleUser })),
   http.post('/api/v1/users/create', () =>
     HttpResponse.json({ message: 'created' }, { status: 201 }),
   ),
-  http.post('/api/v1/users/logout', () => HttpResponse.json({ message: 'ok' })),
 ];
