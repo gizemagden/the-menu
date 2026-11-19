@@ -2,10 +2,15 @@ import mongoose, { Schema } from "mongoose";
 
 const menuItemSchema = new Schema(
   {
+    owner: {
+      type: Schema.Types.ObjectId,
+      ref: "User",
+      required: true,
+      index: true,
+    },
     name: {
       type: String,
       required: true,
-      unique: true,
       lowercase: true,
       trim: true,
       minLength: 3,
@@ -32,7 +37,16 @@ const menuItemSchema = new Schema(
   },
   {
     timestamps: true,
+    toJSON: {
+      transform: (_doc, ret) => {
+        delete ret.owner;
+        delete ret.__v;
+        return ret;
+      },
+    },
   },
 );
+
+menuItemSchema.index({ owner: 1, name: 1, type: 1 }, { unique: true });
 
 export const MenuItem = mongoose.model("MenuItem", menuItemSchema);

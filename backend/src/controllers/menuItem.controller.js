@@ -1,8 +1,32 @@
+import mongoose from "mongoose";
 import { MenuItem } from "../models/menuItem.model.js";
+
+const DUPLICATE_MESSAGE =
+  "An item with this name already exists in this category.";
+const ALLOWED_FIELDS = ["name", "description", "type", "price"];
+
+const isValidId = (id) =>
+  typeof id === "string" &&
+  /^[0-9a-fA-F]{24}$/.test(id) &&
+  mongoose.isValidObjectId(id);
+
+const handleError = (res, error) => {
+  if (error?.code === 11000) {
+    return res.status(409).json({ message: DUPLICATE_MESSAGE });
+  }
+  if (error instanceof mongoose.Error.ValidationError) {
+    const first = Object.values(error.errors)[0];
+    return res
+      .status(400)
+      .json({ message: first?.message ?? "Validation failed." });
+  }
+  console.error(error);
+  return res.status(500).json({ message: "Internal server error." });
+};
 
 const createMenuItem = async (req, res) => {
   try {
-    const { name, description, type, price } = req.body;
+    const { name, description, type, price } = req.body ?? {};
 
     if (!name || !description || !type || !price) {
       return res.status(400).json({
@@ -11,6 +35,7 @@ const createMenuItem = async (req, res) => {
     }
 
     const menuItem = await MenuItem.create({
+      owner: req.userId,
       name,
       description,
       type,
@@ -22,71 +47,76 @@ const createMenuItem = async (req, res) => {
       menuItem,
     });
   } catch (error) {
-    res.status(500).json({ message: "Internal server error!!" });
+    handleError(res, error);
   }
 };
 
 const updateMenuItem = async (req, res) => {
   try {
-    if (Object.keys(req.body).length === 0) {
+    const body = req.body ?? {};
+    const update = {};
+    for (const key of ALLOWED_FIELDS) {
+      if (body[key] !== undefined) update[key] = body[key];
+    }
+
+    if (Object.keys(update).length === 0) {
       return res.status(400).json({
         message: "No data provided for update",
       });
     }
 
-    const menuItem = await MenuItem.findByIdAndUpdate(req.params.id, req.body, {
-      new: true,
-    });
+    if (!isValidId(req.params.id)) {
+      return res.status(404).json({ message: "Menu item is not found." });
+    }
 
-    if (!menuItem)
-      return res.status(404).json({
-        message: "Post not found",
-      });
+    const menuItem = await MenuItem.findOneAndUpdate(
+      { _id: req.params.id, owner: req.userId },
+      { $set: update },
+      { returnDocument: "after", runValidators: true },
+    );
+
+    if (!menuItem) {
+      return res.status(404).json({ message: "Menu item is not found." });
+    }
 
     res.status(200).json({
       message: "Menu item Updated Successfully",
       menuItem,
     });
   } catch (error) {
-    res.status(500).json({
-      message: "Internal Server error",
-      error,
-    });
+    handleError(res, error);
   }
 };
 
 const deleteMenuItem = async (req, res) => {
   try {
-    const deletedItem = await MenuItem.findByIdAndDelete(req.params.id);
-    if (deletedItem) {
-      return res.status(200).json({
-        message: "Menu item successfully deleted.",
-      });
+    if (!isValidId(req.params.id)) {
+      return res.status(404).json({ message: "Menu item is not found." });
     }
 
-    return res.status(404).json({
-      message: "Menu item is not found.",
+    const deletedItem = await MenuItem.findOneAndDelete({
+      _id: req.params.id,
+      owner: req.userId,
+    });
+    if (!deletedItem) {
+      return res.status(404).json({ message: "Menu item is not found." });
+    }
+
+    return res.status(200).json({
+      message: "Menu item successfully deleted.",
     });
   } catch (error) {
-    res.status(500).json({
-      message: "Internal server error.",
-      error,
-    });
+    handleError(res, error);
   }
 };
 
-const getMenuItems = async (_req, res) => {
+const getMenuItems = async (req, res) => {
   try {
-    const menuItems = await MenuItem.find();
+    const menuItems = await MenuItem.find({ owner: req.userId });
     res.status(200).json(menuItems);
   } catch (error) {
-    res.status(500).json({
-      message: "Internal server error",
-      error,
-    });
+    handleError(res, error);
   }
 };
-
-// might add bulk create or update
 
 export { createMenuItem, deleteMenuItem, updateMenuItem, getMenuItems };
