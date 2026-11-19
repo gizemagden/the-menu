@@ -2,7 +2,7 @@ import { test, before, after, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import request from "supertest";
 import bcrypt from "bcrypt";
-import app from "../src/app.js";
+import { createApp } from "../src/app.js";
 import { User } from "../src/models/user.model.js";
 import { RefreshToken } from "../src/models/refreshToken.model.js";
 import { verifyAccessToken } from "../src/utils/jwt.js";
@@ -11,6 +11,9 @@ import { startTestDb, stopTestDb, clearTestDb } from "./helpers/db.js";
 
 const KEYS = ["JWT_ACCESS_SECRET", "JWT_ISSUER", "JWT_AUDIENCE", "NODE_ENV"];
 let saved;
+
+// High limit so the many login/refresh calls here never hit the rate limiter.
+const app = createApp({ authRateLimitMax: 1000 });
 
 before(startTestDb);
 after(stopTestDb);
@@ -35,6 +38,10 @@ const EMAIL = "tester@example.com";
 const PASSWORD = "password123";
 const INVALID_CREDENTIALS = { message: "Invalid credentials." };
 const INVALID_SESSION = { message: "Invalid or expired session." };
+const PASSWORD_LENGTH = { message: "Password must be 8 to 72 characters." };
+const SIGNUP_REQUIRED = {
+  message: "Username, email and password are required strings.",
+};
 
 const makeUser = () =>
   User.create({ username: "tester", email: EMAIL, password: PASSWORD });
@@ -269,6 +276,15 @@ test("refresh ignores a token sent in the body", async () => {
   assert.deepEqual(res.body, INVALID_SESSION);
 });
 
+test("refresh with a cookie-parser JSON-form cookie is 401 and clears the cookie", async () => {
+  const res = await request(app)
+    .post("/api/v1/auth/refresh")
+    .set("Cookie", 'refresh_token=j:{"$ne":null}');
+  assert.equal(res.status, 401);
+  assert.deepEqual(res.body, INVALID_SESSION);
+  assertCookieCleared(res);
+});
+
 test("refresh with an unknown token is 401 and clears the cookie", async () => {
   const res = await refreshWith("not-a-real-token");
   assert.equal(res.status, 401);
@@ -332,12 +348,20 @@ const signup = (body) => request(app).post("/api/v1/users/create").send(body);
 test("signup rejects 7-char and 73-char passwords", async () => {
   const short = await signup({ username: "shorty", email: "s@example.com", password: "a".repeat(7) });
   assert.equal(short.status, 400);
-  assert.equal(typeof short.body.message, "string");
+  assert.deepEqual(short.body, PASSWORD_LENGTH);
 
   const long = await signup({ username: "longy", email: "l@example.com", password: "a".repeat(73) });
   assert.equal(long.status, 400);
-  assert.equal(typeof long.body.message, "string");
+  assert.deepEqual(long.body, PASSWORD_LENGTH);
 
+  assert.equal(await User.countDocuments(), 0);
+});
+
+test("signup rejects a password over 72 UTF-8 bytes even if under 72 characters", async () => {
+  // 40 characters, 120 bytes.
+  const res = await signup({ username: "bytes", email: "b@example.com", password: "€".repeat(40) });
+  assert.equal(res.status, 400);
+  assert.deepEqual(res.body, PASSWORD_LENGTH);
   assert.equal(await User.countDocuments(), 0);
 });
 
@@ -361,10 +385,11 @@ test("signup rejects non-string fields with 400", async () => {
   for (const body of bodies) {
     const res = await signup(body);
     assert.equal(res.status, 400, `body ${JSON.stringify(body)}`);
-    assert.equal(typeof res.body.message, "string");
+    assert.deepEqual(res.body, SIGNUP_REQUIRED);
   }
   const empty = await request(app).post("/api/v1/users/create");
   assert.equal(empty.status, 400);
+  assert.deepEqual(empty.body, SIGNUP_REQUIRED);
 });
 
 test("signup duplicate email is 409", async () => {

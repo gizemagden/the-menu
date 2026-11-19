@@ -21,7 +21,11 @@ const createUser = async (req, res) => {
       });
     }
 
-    if (password.length < PASSWORD_MIN || password.length > PASSWORD_MAX) {
+    if (
+      password.length < PASSWORD_MIN ||
+      password.length > PASSWORD_MAX ||
+      Buffer.byteLength(password, "utf8") > PASSWORD_MAX
+    ) {
       return res.status(400).json({
         message: `Password must be ${PASSWORD_MIN} to ${PASSWORD_MAX} characters.`,
       });

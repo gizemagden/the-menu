@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import express from "express";
 import request from "supertest";
 import { SignJWT } from "jose";
-import app from "../src/app.js";
+import { createApp } from "../src/app.js";
 import { User } from "../src/models/user.model.js";
 import { requireAuth } from "../src/middleware/auth.middleware.js";
 import { signAccessToken } from "../src/utils/jwt.js";
@@ -11,6 +11,8 @@ import { startTestDb, stopTestDb, clearTestDb } from "./helpers/db.js";
 
 const KEYS = ["JWT_ACCESS_SECRET", "JWT_ISSUER", "JWT_AUDIENCE"];
 let saved;
+
+const app = createApp({ authRateLimitMax: 1000 });
 
 before(startTestDb);
 after(stopTestDb);
